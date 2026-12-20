@@ -84,10 +84,12 @@ for (const [file, mover, getter, key, service, setter, tab] of [
 
   // Actual tab callback: no optimistic change, visible errors, refresh on 409,
   // and a failed refresh keeps displayed data.
-  const start = ui.indexOf('  async function handleMove(', ui.indexOf(`function ${tab}(`));
-  const end = ui.indexOf('  function handleDelete(', start);
+  const tabStart = ui.indexOf(`function ${tab}(`);
+  assert.ok(tabStart >= 0, `missing ${tab}`);
+  const component = ui.slice(tabStart).split(/\r?\n(?=function |export )/, 1)[0];
+  const callbackSource = component.match(/^  async function handleMove\([\s\S]*?^  }\r?$/m)?.[0];
+  assert.ok(callbackSource, `missing ${tab} move handler`);
   let shown = ['old'], errors = [], refreshes = 0, writes = 0, failMove, failRefresh;
-  const callbackSource = ui.slice(start, end);
   const callback = new Function(service, setter, 'toast', 'moveRequest', `${callbackSource}; return handleMove;`)(
     { move: async (...args) => { assert.deepEqual(args, ['a', 'down']); if (failMove) throw failMove; return moved; },
       getAllAdmin: async () => { refreshes++; if (failRefresh) throw new Error('refresh failed'); return ['fresh']; } },
@@ -130,8 +132,8 @@ for (const [file, mover, getter, key, service, setter, tab] of [
     const serviceFixture = { getAllAdmin: () => { const request = deferred(); gets.push(request); return request.promise; },
       move: () => { const request = deferred(); moves.push(request); return request.promise; } };
     const apply = value => { shown = value; };
-    const effect = new Function(service, setter, 'moveRequest', 'ApplicationsService', 'setApplications',
-      `return function effect() { ${effectSource} };`)(serviceFixture, apply, generation, { getAllAdmin: async () => [] }, () => {});
+    const effect = new Function(service, setter, 'moveRequest', 'ApplicationsService', 'setApplications', 'showApplications', 'toast',
+      `return function effect() { ${effectSource} };`)(serviceFixture, apply, generation, { getAllAdmin: async () => [] }, () => {}, false, { error: message => feedback.push(message) });
     const move = new Function(service, setter, 'toast', 'moveRequest', `${callbackSource}; return handleMove;`)(
       serviceFixture, apply, { error: message => feedback.push(message) }, generation);
     return { effect, move, gets, moves, feedback, generation };
@@ -182,7 +184,8 @@ assert.equal(transport.method, 'POST'); assert.ok(transport.url.endsWith('/rpc/m
 const migration = await readFile(new URL('../supabase/migrations/20261014202634_atomic_content_reorder.sql', import.meta.url), 'utf8');
 const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 const body = migration.slice(migration.indexOf('create or replace function'), migration.lastIndexOf("notify pgrst"));
-assert.ok(schema.includes(body.trim()), 'schema and migration RPC definitions agree');
+const normalizeNewlines = text => text.replace(/\r\n/g, '\n');
+assert.ok(normalizeNewlines(schema).includes(normalizeNewlines(body).trim()), 'schema and migration RPC definitions agree');
 assert.doesNotMatch(body, /security definer|execute format|create unique/i);
 assert.match(migration, /set local lock_timeout = '5s'/); assert.match(migration, /set local statement_timeout = '30s'/);
 assert.match(migration, /notify pgrst, 'reload schema'/);
