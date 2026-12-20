@@ -151,7 +151,12 @@ const DESC = "Полное меню бара: авторские коктейл�
 async function main() {
   const menu = await loadMenu();
 
-  let html = readFileSync(distIndex, 'utf8');
+  const home = readFileSync(distIndex, 'utf8');
+  // The menu is a standalone static page; the home SPA does not own /menu/.
+  // Keep the shared CSS and both JSON-LD blocks, but do not mount React here.
+  const spaEntry = /^[ \t]*<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["']\/assets\/index-[\w-]+\.js["'])[^>]*>\s*<\/script>[ \t]*\r?\n/gm;
+  if ([...home.matchAll(spaEntry)].length !== 1) throw new Error('Expected exactly one Vite SPA entry in the source HTML');
+  let html = home.replace(spaEntry, '');
   html = html
     .replace(/<title>[\s\S]*?<\/title>/, `<title>${TITLE}</title>`)
     .replace(/(<meta name="description" content=")[^"]*(")/, `$1${DESC}$2`)

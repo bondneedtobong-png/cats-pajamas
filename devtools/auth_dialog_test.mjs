@@ -27,7 +27,7 @@ async function fresh(viewport) {
       const action = route.request().postDataJSON()?.action;
       const fixtures = {
         '/api/auth': action === 'login_options' ? { demoOtpEnabled: true } : { error: 'Local test: authentication is not performed' },
-        '/api/team': { members: [] }, '/api/events': { events: [] },
+        '/api/team': { members: [] }, '/api/events': { events: [] }, '/api/reviews': { reviews: [] },
         '/api/bar-menu': { menu: [], stories: {} },
       };
       await route.fulfill({ status: action && action !== 'login_options' ? 400 : 200,
