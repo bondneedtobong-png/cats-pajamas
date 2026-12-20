@@ -58,7 +58,7 @@ try {
   for (const [width, height] of [[320, 740], [390, 844], [768, 1024], [1366, 700]]) {
     const page = await context.newPage();
     await page.setViewportSize({ width, height });
-    await page.goto(new URL('/booking', base).href);
+    await page.goto(new URL('/devtools/fixtures/floorplan.html', base).href);
     await page.locator('.fp-table').nth(8).waitFor();
     const tables = page.locator('.fp-table');
     assert.equal(await tables.count(), 9);
@@ -107,7 +107,7 @@ try {
   // Mount the real component with admin-shaped and noninteractive props;
   // no admin route, credentials or login are involved.
   const page = await context.newPage();
-  await page.goto(new URL('/booking', base).href);
+  await page.goto(new URL('/devtools/fixtures/floorplan.html', base).href);
   await page.locator('.fp-table').nth(8).waitFor();
   await page.evaluate(async fixtures => {
     const ReactModule = await import('/node_modules/.vite/deps/react.js');

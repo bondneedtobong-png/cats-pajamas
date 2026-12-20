@@ -131,7 +131,7 @@ async function main() {
     assert(address && typeof address !== 'string' && address.address === '127.0.0.1');
     const url = `http://127.0.0.1:${address.port}`;
     console.log(`→ Own isolated Vite: ${url}`);
-    for (const file of ['floorplan_keyboard_test.mjs', 'auth_dialog_test.mjs', 'event_photo_browser_test.mjs', 'mobile_usability_test.mjs', 'admin_booking_options_test.mjs']) {
+    for (const file of ['floorplan_keyboard_test.mjs', 'visit_route_browser_test.mjs', 'auth_dialog_test.mjs', 'event_photo_browser_test.mjs', 'mobile_usability_test.mjs', 'admin_booking_options_test.mjs']) {
       await node(`devtools/${file}`, url);
     }
     builtPreview = await preview({ root, configFile: false, envDir: temporary,
