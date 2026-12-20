@@ -18,7 +18,7 @@ export default function AuthPage() {
   }
 
   return (
-    <div className="auth-root">
+    <div className="auth-root" data-theme="A">
       <div className="auth-card">
         {/* Logo */}
         <Link to="/" className="auth-logo">
@@ -31,7 +31,7 @@ export default function AuthPage() {
         <AuthFlow onSuccess={handleSuccess} />
 
         <div className="auth-back-link">
-          <Link to="/booking" className="auth-link">← Назад к плану зала</Link>
+          <Link to="/booking" className="auth-link">← Забронировать без регистрации</Link>
         </div>
       </div>
     </div>

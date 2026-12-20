@@ -1,6 +1,6 @@
+import {apiFetch} from '../api.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useReveal } from '../useReveal.js';
-import manifest from '../data/galleryPhotos.generated.json';
 
 // «Стена памяти» — фото бара бесконечно стекают вниз несколькими колонками,
 // каждая со своей скоростью. Наводишь курсор на снимок — колонка целиком
@@ -16,7 +16,6 @@ import manifest from '../data/galleryPhotos.generated.json';
 // его из public/uploads/showcase/ на predev/prebuild. Владелец добавляет и
 // убирает снимки в папке, код не трогает.
 
-const PHOTOS = Array.isArray(manifest?.photos) ? manifest.photos : [];
 
 // Скорость дрейфа, пикселей в секунду — одна на все колонки (просьба
 // владельца: как у самой быстрой из прежнего разнобоя).
@@ -107,7 +106,22 @@ function buildColumns(photos, columnCount) {
   });
 }
 
-export default function Wall({ tx }) {
+export default function Wall({tx}) {
+  const [photos,setPhotos]=useState([]);
+  useEffect(()=>{
+    let alive=true;
+    const load=()=>apiFetch('/api/gallery',{auth:false}).then(d=>{
+      if(alive && Array.isArray(d.photos)) setPhotos(prev=>
+        prev.length===d.photos.length && prev.every((p,i)=>p.src===d.photos[i].src)?prev:d.photos);
+    }).catch(()=>{});
+    load();
+    window.addEventListener('focus',load);
+    return ()=>{alive=false;window.removeEventListener('focus',load)};
+  },[]);
+  return photos.length ? <WallContent tx={tx} photos={photos}/> : null;
+}
+
+function WallContent({tx,photos}) {
   const [columnCount, setColumnCount] = useState(() => (typeof window === 'undefined' ? 5 : columnsFor(window.innerWidth, window.innerHeight)));
   const sectionRef = useRef(null);
   const gridRef = useRef(null);
@@ -128,7 +142,7 @@ export default function Wall({ tx }) {
 
   // Порядок фото фиксируем на жизнь компонента: иначе стена перетасовывалась бы
   // при каждом повороте телефона.
-  const pool = useMemo(() => shuffle(PHOTOS), []);
+  const pool = useMemo(() => shuffle(photos), [photos]);
   const columns = useMemo(() => buildColumns(pool, columnCount), [pool, columnCount]);
 
   // Длительность круга считаем из реальной высоты ленты: снимки разной
@@ -173,17 +187,17 @@ export default function Wall({ tx }) {
   // пока секции не видно.
   useEffect(() => {
     const section = sectionRef.current;
-    if (!section || !PHOTOS.length) return;
+    if (!section || !pool.length) return;
     const io = new IntersectionObserver(
       ([entry]) => section.classList.toggle('is-offscreen', !entry.isIntersecting),
       { threshold: 0 },
     );
     io.observe(section);
     return () => io.disconnect();
-  }, []);
+  }, [pool.length]);
 
   // Фото нет вовсе (папка пуста / манифест не собран) — секции просто нет.
-  if (!PHOTOS.length) return null;
+  if (!pool.length) return null;
 
   return (
     <section id="wall" className="wall" ref={sectionRef}>

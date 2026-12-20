@@ -1,7 +1,7 @@
 import { ok, badRequest, unauthorized, forbidden, serverError, applyCors, readBody } from './_lib/http.js';
 import { getUser } from './_lib/session.js';
 import { isTelegramAdmin } from './_lib/auth.js';
-import { listGuests, setGuestLevel, getGuestHistory, setUserRole } from './_lib/guests.js';
+import { renameGuest, listGuests, setGuestLevel, getGuestHistory, setUserRole } from './_lib/guests.js';
 
 // Админский ресурс «Гости»: список зарегистрированных, история броней гостя,
 // ручная правка уровня. Только для role='admin' — публичных action нет.
@@ -25,6 +25,9 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const body = await readBody(req);
       switch (body.action) {
+        case 'rename':
+          if (!body.userId || typeof body.name !== 'string' || !body.name.trim() || body.name.length>80) return badRequest(res,'Введите имя до 80 символов');
+          return ok(res,await renameGuest(body.userId,body.name.trim()));
         case 'set_level':
           if (!body.userId) return badRequest(res, 'userId обязателен');
           return ok(res, await setGuestLevel(body.userId, body.level ?? null));

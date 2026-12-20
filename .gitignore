@@ -18,3 +18,5 @@ public/uploads/cocktails/
 # Design system sync and bundle artifacts
 .ds-sync/
 ds-bundle/
+
+.bot-state/

@@ -1,3 +1,4 @@
+import {resumeCleanup} from './api/bot/eventPublish.js';
 // VPS entry point for the bot — long polling instead of the Vercel webhook
 // (api/bot.js's default export). No public HTTPS endpoint needed for the bot
 // specifically; see HANDOFF_CATS_PAJAMAS.md "VPS-миграция". Same buildBot()
@@ -5,10 +6,11 @@
 import 'dotenv/config'; // must run before api/bot.js reads process.env at import time
 import { buildBot } from './api/bot.js';
 import { assertSessionConfigured } from './api/_lib/session.js';
-import { autoSeatDueReservations, remindStalePendingBookings } from './api/_lib/booking.js';
+import { remindStalePendingBookings } from './api/_lib/booking.js';
 
 assertSessionConfigured();
 const bot = buildBot();
+resumeCleanup(bot.api);
 
 bot.catch((err) => console.error('[bot-start] unhandled error:', err));
 
@@ -23,7 +25,6 @@ bot.start({
     // Поллер подтверждения явки по событиям (checkPendingEventRsvps) удалён
     // 2026-07-04 вместе с баллами: явку больше незачем подтверждать.
     setInterval(() => {
-      autoSeatDueReservations().catch(e => console.error('[bot-start] autoSeat failed:', e.message));
       remindStalePendingBookings().catch(e => console.error('[bot-start] remindPending failed:', e.message));
     }, ATTENDANCE_POLL_MS);
   },

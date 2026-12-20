@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix='cats-nginx-404-') as tmp:
         for attempt in range(50):
             try: request('/'); break
             except OSError: time.sleep(.1)
-        for path in ['/', '/menu/', '/booking', '/booking/', '/auth', '/profile', '/app', '/admin', '/booking-rules', '/privacy']:
+        for path in ['/', '/booking', '/booking/', '/auth', '/profile', '/app', '/admin', '/booking-rules', '/privacy']:
             status, body, headers = request(path); assert status == 200, (path, status)
             assert b'<div id="root"' in body
         for path in ['/not-a-page', '/booking/deeper', '/assets/absent.js', '/uploads/absent.jpg', '/fonts/absent.woff2', '/404.html']:
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='cats-nginx-404-') as tmp:
         status, body, headers = request('/assets/' + asset.name)
         assert status == 200 and 'javascript' in headers['Content-Type']
         assert b'seo-home' in request('/')[1]
-        assert 'Барная карта'.encode() in request('/menu/')[1]
+        assert 'Барная карта'.encode() not in request('/menu/')[1]
         print('PASS isolated nginx: known routes, prerenders, missing routes/assets 404, game/uploads aliases, JavaScript MIME')
     finally:
         process.terminate(); process.wait(timeout=10)

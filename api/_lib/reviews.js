@@ -1,3 +1,4 @@
+import {reviewLink} from '../../src/reviews/link.js';
 import { supabase } from './supabase.js';
 
 // Server-side reviews logic. Two sources: manual entry via admin (no Yandex
@@ -12,6 +13,7 @@ function generateId() { return 'rv_' + Date.now() + '_' + Math.random().toString
 function rowToReview(r) {
   return {
     id: r.id,
+    url:r.original_url||'',
     author: r.author,
     rating: r.rating,
     text: r.text || '',
@@ -23,16 +25,17 @@ function rowToReview(r) {
   };
 }
 
-/**
- * Public: active + rating>=4 (hard rule, not admin-toggleable), newest first.
- * Admin: everything, newest first.
- */
+
 export async function getReviews({ publicOnly = true } = {}) {
   let q = supabase.from('reviews').select('*').order('review_date', { ascending: false });
-  if (publicOnly) q = q.eq('active', true).gte('rating', 4);
+  if (publicOnly) q = q.eq('active', true);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
-  return (data || []).map(rowToReview);
+  const {data:order,error:err}=await supabase.from('app_config').select('value').eq('key','review_order').maybeSingle();
+  if(err)throw new Error(err.message);
+  const ranks=new Map((order?.value||[]).map((id,i)=>[id,i]));
+  return data.filter(r=>r.source!=='telegram_group')
+    .sort((a,b)=>(ranks.get(a.id)??-1)-(ranks.get(b.id)??-1)).map(rowToReview);
 }
 
 export async function createReview(input) {
@@ -40,6 +43,7 @@ export async function createReview(input) {
 
   const row = {
     id: generateId(),
+    ...(input.linkFields||{}),
     author: input.author.trim(),
     rating: Math.min(5, Math.max(1, parseInt(input.rating) || 5)),
     text: input.text?.trim() || '',
@@ -79,7 +83,7 @@ export async function checkReviewCooldown(telegramId) {
 }
 
 export async function updateReview(id, input) {
-  const patch = {};
+  const patch = {...input.linkFields};
   if ('author' in input) patch.author      = input.author?.trim() || '';
   if ('rating' in input) patch.rating      = Math.min(5, Math.max(1, parseInt(input.rating) || 5));
   if ('text' in input)   patch.text        = input.text?.trim() || '';
@@ -87,6 +91,7 @@ export async function updateReview(id, input) {
   if ('active' in input) patch.active      = !!input.active;
 
   const { data, error } = await supabase.from('reviews').update(patch).eq('id', id).select().single();
+  if(error?.code==='23505')throw new Error('DUPLICATE_REVIEW');
   if (error) throw new Error('Отзыв не найден');
   return rowToReview(data);
 }
@@ -94,4 +99,28 @@ export async function updateReview(id, input) {
 export async function deleteReview(id) {
   const { error } = await supabase.from('reviews').delete().eq('id', id);
   if (error) throw new Error(error.message);
+}
+
+export async function saveManual(input,id){
+  const rows=await getReviews({publicOnly:false});
+  const old=rows.find(r=>r.id===id);
+  if(id&&!old)throw new Error('Отзыв не найден');
+  const {author,text,date,rating,url,active}={...old,...input};
+  const link=typeof url==='string'&&reviewLink(url);
+  if(!link)throw new Error('Укажите ссылку на Яндекс Карты или 2ГИС');
+  if(link.key&&rows.some(r=>r.id!==id&&reviewLink(r.url)?.key===link.key))throw new Error('DUPLICATE_REVIEW');
+  if(typeof author!=='string'||!author.trim()||author.length>100||typeof text!=='string'||!text.trim()||text.length>20000||
+    !Number.isInteger(rating)||rating<1||rating>5||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)
+    throw new Error('Проверьте автора, дату, оценку и текст');
+  const fields={author,text,date,rating,active:active===true,linkFields:{original_url:link.url||null,link_key:link.key||null}};
+  return id?updateReview(id,fields):createReview(fields);
+}
+
+export async function reorderReviews(ids){
+  const rows=await getReviews({publicOnly:false});
+  const set=new Set(Array.isArray(ids)?ids:[]);
+  if(!Array.isArray(ids)||set.size!==ids.length||set.size!==rows.length||rows.some(r=>!set.has(r.id)))
+    throw new Error('Обновите список отзывов');
+  const {error}=await supabase.from('app_config').upsert({key:'review_order',value:ids},{onConflict:'key'});
+  if(error)throw new Error(error.message);
 }

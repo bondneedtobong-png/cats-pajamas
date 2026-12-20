@@ -16,13 +16,14 @@ export function notifyAuthChanged() {
   window.dispatchEvent(new CustomEvent('cpjc-auth-changed'));
 }
 
-export async function apiFetch(path, { method = 'GET', body, auth = true } = {}) {
+export async function apiFetch(path, { method = 'GET', body, auth = true, signal } = {}) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const token = getToken();
   if (auth && token) headers['Authorization'] = 'Bearer ' + token;
 
   const res = await fetch(BASE + path, {
+    signal,
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

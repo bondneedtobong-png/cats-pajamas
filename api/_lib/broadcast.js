@@ -1,3 +1,4 @@
+import {audience,eligible} from './eventAudience.js';
 import { supabase } from './supabase.js';
 
 // Рассылка всем, кто хоть раз запускал бота (есть telegram_id в users).
@@ -8,14 +9,7 @@ const CHUNK_DELAY_MS = 1000;
 
 function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
-export async function getBroadcastRecipients() {
-  const { data, error } = await supabase.from('users')
-    .select('id, telegram_id')
-    .not('telegram_id', 'is', null)
-    .eq('bot_blocked', false);
-  if (error) throw new Error(error.message);
-  return data || [];
-}
+export async function getBroadcastRecipients(){return (await audience()).filter(eligible)}
 
 // Общий прогон по получателям: sendOne(user) шлёт одно сообщение; 403 от
 // Telegram = гость заблокировал бота → bot_blocked, больше не пишем.

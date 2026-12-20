@@ -7,6 +7,7 @@ process.env.SUPABASE_ANON_KEY = 'x';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'x';
 process.env.SESSION_SECRET = 'e2e-secret';
 process.env.NODE_ENV = 'test';
+process.env.EVENT_STATE_DIR='review-temp/state-'+process.pid;
 process.env.ALLOW_DEMO_PAYMENTS = 'true'; // Explicit opt-in, isolated mock only.
 process.env.TELEGRAM_BOT_TOKEN = '999:e2e';
 process.env.TELEGRAM_ADMIN_IDS = '111';
@@ -359,27 +360,30 @@ ok('G6 стафф-сообщение помечено ⌛️', [...calls('editMe
 
 // ═══ H. «Забронировать текстом» — свободная заявка без выбора стола ═══
 console.log('\n── H. Текстовая заявка ──');
-await cbPriv('bk', 424242, { username: 'anya_jazz' });
-ok('H1 мастер: шаг 1 — дата и время текстом', calls('editMessageText').some(c => (c.body.text || '').includes('Шаг 1')));
-await privText('12 июля, 21:00', 424242, { username: 'anya_jazz' });
-ok('H2 шаг 2 — сколько гостей', calls('sendMessage').some(c => (c.body.text || '').includes('Шаг 2')));
-await privText('нас будет 8', 424242, { username: 'anya_jazz' });
-ok('H3 шаг 3 — сообщение барменам', calls('sendMessage').some(c => (c.body.text || '').includes('Шаг 3')));
-await privText('Хотим диваны, у нас день рождения', 424242, { username: 'anya_jazz' });
-const fbPrev = calls('sendMessage').find(c => (c.body.text || '').includes('Проверьте заявку'));
-ok('H4 превью с кнопкой отправки', !!fbPrev && JSON.stringify(fbPrev.body.reply_markup || {}).includes('fbsend'), JSON.stringify(fbPrev?.body || {}).slice(0, 300));
-await cbPriv('fbsend', 424242, { username: 'anya_jazz' });
-await new Promise(r => setTimeout(r, 150));
-const fbStaff = calls('sendMessage').find(c => String(c.body.chat_id) === '-100500');
-ok('H5 заявка в стафф-теме: дата, гости, текст, контакты',
-  !!fbStaff && fbStaff.body.text.includes('12 июля') && fbStaff.body.text.includes('Гостей: 8')
-  && fbStaff.body.text.includes('день рождения') && fbStaff.body.text.includes('anya')
-  && String(fbStaff.body.message_thread_id) === '7',
-  JSON.stringify(fbStaff?.body || {}).slice(0, 400));
-ok('H6 гостю — «заявка у барменов»', calls('editMessageText').some(c => (c.body.text || '').includes('у барменов')));
-const savedInq = db.t('booking_inquiries').find(i => i.telegram_id === '424242');
-ok('H7 текстовая заявка сохранена в БД (booking_inquiries)', !!savedInq && savedInq.guests_count === 8 && savedInq.when_text === '12 июля, 21:00');
-
+const night=bt.upcomingEveningDates(30)[6];
+await cbPriv('bk',424242);
+ok('H1 dates',calls('editMessageText').some(c=>JSON.stringify(c.body).includes('day:'+night)));
+await cbPriv('day:'+night,424242);
+ok('H2 times',calls('editMessageText').some(c=>JSON.stringify(c.body).includes('slot:'+night+':00:30')));
+await cbPriv('slot:'+night+':00:30',424242);
+await privText('8',424242);
+await privText('Анна',424242);
+await privText('@anya_jazz',424242);
+await privText('Хотим диваны',424242);
+const visitPreview=calls('sendMessage').find(c=>c.body.text.includes('Проверьте заявку'));
+const visitButton=visitPreview?.body.reply_markup.inline_keyboard[0][0].callback_data;
+ok('H3 night date',visitPreview?.body.text.includes(bt.visitDate(night,'00:30').split('-').reverse().join('.')));
+ok('H4 confirm once',visitButton?.startsWith('fbsend:'));
+await cbPriv(visitButton,424242);
+const fbStaff=calls('sendMessage').find(c=>String(c.body.chat_id)==='-100500');
+ok('H5 staff',fbStaff?.body.text.includes('Анна')&&fbStaff.body.text.includes('anya')&&String(fbStaff.body.message_thread_id)==='7',JSON.stringify(fbStaff?.body));
+ok('H6 saved',calls('editMessageText').some(c=>c.body.text.includes('у барменов')));
+const savedVisit=res('tg_'+visitButton.split(':')[1]);
+ok('H7 common reservations',savedVisit?.table_id===null&&savedVisit.guest_id==='u_g1'&&savedVisit.guests_count===8&&savedVisit.source==='telegram_bot');
+await cbPriv(visitButton,424242);
+ok('H8 no duplicate',!calls('sendMessage').length&&db.t('reservations').filter(r=>r.id===savedVisit.id).length===1);
+await cbPriv('admok:'+savedVisit.id,555);
+ok('H9 confirm without table',res(savedVisit.id).status==='confirmed');
 // ═══ I. Админ-панель в боте ═══
 console.log('\n── I. Админ-панель ──');
 tgCalls.length = 0;
@@ -432,10 +436,11 @@ ok('I10 карточка перерисована с новым статусом
 console.log('\n── J. Событие и рассылка ──');
 await cbPriv('ev', 111);
 ok('J1 меню событий открылось', calls('editMessageText').some(c => (c.body.text || '').includes('Событ')));
+for(const u of db.t('users').slice(0,2))Object.assign(u,{bot_started:true,event_notifications:true,bot_blocked:false});
 await cbPriv('evadd', 111);
 await privText('Вечер джаза', 111);
 ok('J2 мастер спросил дату', calls('sendMessage').some(c => (c.body.text || '').includes('ДД.ММ')));
-await privText('31.12.2026', 111);
+await privText('31.12.2099', 111);
 await privText('20:00', 111);
 await privText('Живой квартет и старые пластинки', 111);
 ok('J3a после описания — шаг фото', calls('sendMessage').some(c => (c.body.text || '').includes('Пришлите фото') && (c.body.text || '').includes('Без фото событие опубликовать нельзя')), JSON.stringify(calls('sendMessage').map(c => c.body.text)));
@@ -451,24 +456,22 @@ ok('J3c «Готово» без фото → алерт, превью не по�
 
 await privPhoto(111);
 await cbPriv('evphotosdone', 111);
-const preview = calls('sendPhoto').find(c => (c.body.caption || c.body.text || '').includes('Проверьте событие'));
-const previewKb = JSON.stringify(preview?.body.reply_markup || {});
-ok('J3 превью после фото: переключатель рассылки + публикация', !!preview && previewKb.includes('evnotify') && previewKb.includes('evsave'), previewKb);
-
-await cbPriv('evnotify', 111);
-ok('J4 переключатель: рассылка выключилась', [...calls('editMessageText'), ...calls('editMessageCaption')].some(c => JSON.stringify(c.body.reply_markup || {}).includes('НЕТ')));
-await cbPriv('evnotify', 111); // включить обратно
-
-await cbPriv('evsave', 111);
+const preview=calls('sendMessage').find(c=>c.body.text.includes('Обычная публикация'));
+const previewKb=preview.body.reply_markup.inline_keyboard.flat().map(x=>x.callback_data);
+ok('J3 three switches', ['notify','post','site','go'].every(k=>previewKb.some(x=>x.endsWith(':'+k))));
+const toggle=previewKb.find(x=>x.endsWith(':notify'));
+await cbPriv(toggle,111);
+ok('J4 disable alerts',calls('editMessageText').some(c=>JSON.stringify(c.body).includes('▫️ Личные')));
+await cbPriv(toggle,111);
+await cbPriv(previewKb.find(x=>x.endsWith(':go')),111);
 await new Promise(r => setTimeout(r, 250));
 const evRow = db.t('events').find(e => e.title === 'Вечер джаза');
-ok('J5 событие в БД → видно на сайте', !!evRow && evRow.event_date === '2026-12-31' && evRow.active === true, JSON.stringify(evRow || {}));
+ok('J5 событие в БД → видно на сайте', !!evRow && evRow.event_date === '2099-12-31' && evRow.active === true, JSON.stringify(evRow || {}));
 const chPost = calls('sendPhoto').find(c => c.body.chat_id === '@catstest');
 ok('J6 пост в канале с кнопкой «Я приду»', !!chPost && JSON.stringify(chPost.body.reply_markup || {}).includes('rsvp:'), JSON.stringify(chPost?.body || {}).slice(0, 300));
 ok('J6a ссылка на пост сохранена в событии (channel_post_url)', !!evRow?.channel_post_url && /^https:\/\/t\.me\/catstest\/\d+$/.test(evRow.channel_post_url), String(evRow?.channel_post_url));
-const fwds = calls('forwardMessage');
-ok('J7 пост переслан подписчикам из канала', fwds.length >= 2 && fwds.every(c => String(c.body.from_chat_id) === '@catstest'), JSON.stringify(fwds));
-ok('J8 отчёт админу: сайт+канал+рассылка', calls('editMessageText').some(c => (c.body.text || '').includes('сайте') && (c.body.text || '').includes('канале') && (c.body.text || '').includes('доставлено')), JSON.stringify(calls('editMessageText').map(c => c.body.text)));
+ok('J7 private photo',calls('sendPhoto').some(c=>String(c.body.chat_id)==='424242'));
+ok('J8 publishing report',calls('editMessageText').some(c=>['Афиша','Канал','отправлено'].every(word=>c.body.text.includes(word))));
 
 await cbPriv('bc', 111);
 ok('J9 промпт рассылки', calls('editMessageText').some(c => (c.body.text || '').includes('Рассылка')));
@@ -555,7 +558,7 @@ const fileExists = async (p) => { try { await fsp.stat(p); return true; } catch 
 await cbPriv('ev', 111);
 await cbPriv('evadd', 111);
 await privText('Джем-сейшн с фото', 111);
-await privText('15.11.2026', 111);
+await privText('15.11.2099', 111);
 await privText('21:00', 111);
 await privText('Три часа импровизаций', 111);
 await privPhoto(111);
@@ -566,8 +569,9 @@ await cbPriv('evphotosundo', 111);
 ok('L2 «Убрать последнее» → 2/10', calls('editMessageText').some(c => (c.body.text || '').includes('Фото 2/10')), JSON.stringify(calls('editMessageText').map(c => c.body.text)));
 await privPhoto(111); // снова 3
 await cbPriv('evphotosdone', 111);
-ok('L3 превью — фото-сообщение с подписью «Проверьте»', calls('sendPhoto').some(c => (c.body.caption || c.body.text || '').includes('Проверьте событие')), JSON.stringify(calls('sendPhoto').map(c => c.body)).slice(0, 300));
-await cbPriv('evsave', 111);
+ok('L3 preview with formatted title', calls('sendPhoto').some(c => (c.body.caption || c.body.text || '').includes('Джем-сейшн')), JSON.stringify(calls('sendPhoto').map(c => c.body)).slice(0, 300));
+const saveButton=()=>calls('sendMessage').at(-1).body.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.endsWith(':go')).callback_data;
+await cbPriv(saveButton(),111);
 await new Promise(r => setTimeout(r, 250));
 const evPhoto = db.t('events').find(e => e.title === 'Джем-сейшн с фото');
 ok('L4 событие с 3 фото в БД (image_urls)', !!evPhoto && Array.isArray(evPhoto.image_urls) && evPhoto.image_urls.length === 3 && evPhoto.image_url === evPhoto.image_urls[0], JSON.stringify(evPhoto?.image_urls || null));
@@ -575,18 +579,19 @@ ok('L5 файлы webp сохранены на диске', !!evPhoto && await f
 ok('L6 в канал ушёл альбом (sendMediaGroup)', calls('sendMediaGroup').some(c => c.body.chat_id === '@catstest'), JSON.stringify(calls('sendMediaGroup').map(c => c.body.chat_id)));
 const announce = calls('sendMessage').find(c => c.body.chat_id === '@catstest' && JSON.stringify(c.body.reply_markup || {}).includes('rsvp:'));
 ok('L7 отдельный анонс с кнопкой «Я приду» (у медиагрупп кнопок нет)', !!announce, JSON.stringify(announce?.body || {}).slice(0, 250));
-ok('L8 рассылка — пересылка анонса подписчикам', calls('forwardMessage').length >= 2 && calls('forwardMessage').every(c => String(c.body.from_chat_id) === '@catstest'), JSON.stringify(calls('forwardMessage').map(c => c.body)));
+ok('L8 private albums',calls('sendMediaGroup').filter(c=>!String(c.body.chat_id).startsWith('@')).length>=2);
 
 // L(1 фото → sendPhoto + подпись + кнопка прямо в канале)
 await cbPriv('evadd', 111);
 await privText('Вечер одного фото', 111);
-await privText('16.11.2026', 111);
+await privText('16.11.2099', 111);
 await privText('-', 111);
 await privText('-', 111);
 await privPhoto(111);
 await cbPriv('evphotosdone', 111);
-await cbPriv('evnotify', 111); // выключим рассылку — проверяем только канал
-await cbPriv('evsave', 111);
+const saveOne=saveButton();
+await cbPriv(saveOne.replace(':go',':notify'),111);
+await cbPriv(saveOne,111);
 await new Promise(r => setTimeout(r, 200));
 const ev1 = db.t('events').find(e => e.title === 'Вечер одного фото');
 ok('L9 событие с 1 фото в БД', !!ev1 && ev1.image_urls.length === 1);
@@ -604,42 +609,39 @@ ok('M1 в меню событий есть «Тестовый прогон»',
   calls('editMessageText').some(c => JSON.stringify(c.body.reply_markup || {}).includes('evtest')),
   JSON.stringify(calls('editMessageText').map(c => c.body.reply_markup)).slice(0, 300));
 
-await cbPriv('evtest', 111);
-const evTest = db.t('events').find(e => String(e.title).startsWith('Технический прогон'));
-ok('M2 событие прогона заведено с фото', !!evTest && Array.isArray(evTest.image_urls) && evTest.image_urls.length === 1,
-  JSON.stringify(evTest || null).slice(0, 200));
-
-const testPost = calls('sendPhoto').find(c => c.body.chat_id === '@catstest');
-ok('M3 в канал ушёл тестовый пост с пометкой ТЕСТ',
-  !!testPost && (testPost.body.caption || testPost.body.text || '').includes('ТЕСТ'),
-  JSON.stringify(testPost?.body || {}).slice(0, 250));
-
-const fwd = calls('forwardMessage');
-ok('M4 гостям не переслано ничего — только администраторам',
-  fwd.length > 0 && fwd.every(c => String(c.body.chat_id) === '111'),
-  JSON.stringify(fwd.map(c => c.body.chat_id)));
-ok('M5 рассылка гостям не запускалась (никаких sendMessage гостям)',
-  !calls('sendMessage').some(c => ['424242', '515151'].includes(String(c.body.chat_id))),
-  JSON.stringify(calls('sendMessage').map(c => c.body.chat_id)));
-
-const testReport = calls('editMessageText').map(c => c.body.text || '').join('\n');
-ok('M6 в отчёте — подсчёт аудитории без отправки',
-  testReport.includes('никому не отправлено') && testReport.includes('аккаунтов всего'),
-  testReport.slice(0, 300));
-
-await cbPriv(`evtestdel:${evTest.id}`, 111);
-await new Promise(r => setTimeout(r, 120));
-ok('M7 «Удалить сейчас» убрал пост из канала',
-  calls('deleteMessage').some(c => String(c.body.chat_id) === '@catstest'),
-  JSON.stringify(calls('deleteMessage').map(c => c.body)));
-ok('M8 и снял событие с сайта',
-  !db.t('events').some(e => e.id === evTest.id),
-  JSON.stringify(db.t('events').map(e => e.title)));
-
-await cbPriv(`evtestdel:${evTest.id}`, 111);
-ok('M9 повторное удаление не падает и говорит «уже убран»',
-  calls('editMessageText').some(c => (c.body.text || '').includes('уже убран')),
-  JSON.stringify(calls('editMessageText').map(c => c.body.text)));
+for(let mask=1;mask<=7;mask++){
+  await cbPriv('evadd',111);
+  for(const text of ['Routes '+mask,'01.02.2099','20:00','Test'])await privText(text,111);
+  await privPhoto(111);
+  await cbPriv('evphotosdone',111);
+  const save=saveButton();
+  for(const [bit,key] of [[1,'post'],[2,'notify'],[4,'site']])if(!(mask&bit))await cbPriv(save.replace(':go',':'+key),111);
+  await cbPriv(save,111);
+  ok('Routes '+mask,calls('sendPhoto').some(c=>c.body.chat_id==='@catstest')===!!(mask&1)&&calls('sendPhoto').some(c=>String(c.body.chat_id)==='424242')===!!(mask&2)&&db.t('events').some(e=>e.title==='Routes '+mask)===!!(mask&4));
+}
+await cbPriv('evtest',111);
+ok('M2 no premature publish',!calls('sendPhoto').length);
+await privText('Проверка',111);
+await privText('31.12.2099',111);
+await privText('19:30',111);
+await privText('Текст',111);
+await privPhoto(111);
+await cbPriv('evphotosdone',111);
+const testButtons=calls('sendMessage').at(-1).body.reply_markup.inline_keyboard.flat().map(b=>b.callback_data);
+ok('M3 no empty audience',!testButtons.some(b=>b.endsWith(':go')));
+await cbPriv(testButtons.find(b=>b.endsWith(':pick')),111);
+await cbPriv('alerts:off',515151);
+ok('Guest opted out',db.t('users').find(u=>u.telegram_id==='515151').event_notifications===false);
+await privText('424242 515151 900009 424242',111);
+const readyTest=calls('sendMessage').at(-1).body;
+ok('M4 audience exclusions',readyTest.text.includes('выключены')&&readyTest.text.includes('нет запуска'));
+const confirmTest=readyTest.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.endsWith(':go')).callback_data;
+await cbPriv(confirmTest,111);
+ok('M5 only selected opted-in user',calls('sendPhoto').map(c=>String(c.body.chat_id)).join(',')==='@catstest,424242');
+await cbPriv(confirmTest,111);
+ok('M6 stale confirmation',!calls('sendPhoto').length);
+await new Promise(r=>setTimeout(r,15800));
+ok('M7 auto cleanup',calls('deleteMessage').some(c=>c.body.chat_id==='@catstest')&&!db.t('events').some(r=>r.title.includes('Проверка')));
 
 // Transport-level negative controls: an error on the second row must undo
 // both the first reservation write and its trigger occupancy write.

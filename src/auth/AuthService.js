@@ -25,6 +25,13 @@ const AuthService = {
   isAdmin() { return AuthService.getCurrentUser()?.role === 'admin'; },
 
   /** Server-controlled login modes; phone mock exists only in local demo. */
+  async sendCode(channel,value){
+    return apiFetch('/api/auth',{method:'POST',auth:false,body:{action:'send_contact_code',channel,value}});
+  },
+  async checkCode(channel,value,code){
+    const d=await apiFetch('/api/auth',{method:'POST',auth:false,body:{action:'check_contact_code',channel,value,code}});
+    setToken(d.token);cacheUser(d.user);
+  },
   async getLoginOptions() {
     return apiFetch('/api/auth', { method: 'POST', auth: false, body: { action: 'login_options' } });
   },

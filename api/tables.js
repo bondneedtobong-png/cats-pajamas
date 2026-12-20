@@ -17,7 +17,7 @@ export default async function handler(req, res) {
       // Публичный конфиг дат — виджет прячет закрытые владельцем даты
       if (dates) return ok(res, { dates: await getBookingDatesConfig() });
       if (merged || admin) {
-        if (!user || user.role !== 'admin') return forbidden(res);
+        if (!user || !['admin','host'].includes(user.role)) return forbidden(res);
         if (merged) return ok(res, { tables: await getTablesMerged() });
         return ok(res, { tables: await getTablesWithStatusAdmin(date, time) });
       }

@@ -14,7 +14,7 @@ const BarMenuService = {
   /** Публичная карта из БД; при любой ошибке — статический фолбэк. */
   async getPublic() {
     try {
-      const d = await apiFetch('/api/bar-menu', { auth: false });
+      const d = await apiFetch('/api/bar-menu', { auth: true });
       if (Array.isArray(d?.menu) && d.menu.length) {
         // applySubgroups — страховка для карты, залитой до третьего уровня:
         // «Шотландия/Ирландия/…» получают parent «Виски» уже на чтении.

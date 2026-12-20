@@ -12,10 +12,12 @@
 create table if not exists public.users (
   id           text primary key,                  -- 'u_...' (сохраняем формат фронта)
   name         text        not null default '',
+  login_contact text unique,
+  email text,
   phone        text                 default '',   -- нормализованный, только цифры
   telegram_id  text        unique,                -- String(tgUser.id) или null
   role         text        not null default 'guest'  -- 'guest' | 'admin'
-                 check (role in ('guest','admin')),
+                 check (role in ('guest','admin','host','editor')),
   created_at   timestamptz not null default now()
 );
 
@@ -39,7 +41,8 @@ alter table public.users add column if not exists level_override integer;
 -- ─── Брони ──────────────────────────────────────────────────────────────────
 create table if not exists public.reservations (
   id                     text primary key,        -- 'r_...'
-  table_id               text        not null,
+  table_id               text,
+  guest_telegram text,
   guest_id               text        references public.users (id) on delete set null,
   source                 text        not null default 'web'
                            check (source in ('web','telegram_bot','phone_manual')),
@@ -143,7 +146,7 @@ begin
     end if;
   end if;
 
-  if NEW.status = 'seated' then
+  if NEW.status = 'seated' and NEW.table_id is not null then
     -- No ON CONFLICT: a walk-in or another reservation must roll back seating.
     insert into public.table_occupancy (id, table_id, source, reservation_id, occupied_since)
     values ('occ_db_' || gen_random_uuid()::text, NEW.table_id, 'reservation', NEW.id, now());
@@ -716,3 +719,10 @@ end;
 $$;
 revoke all on function public.move_cocktail_atomic(text, text, jsonb) from public, anon, authenticated;
 grant execute on function public.move_cocktail_atomic(text, text, jsonb) to service_role;
+
+alter table public.reviews add column if not exists original_url text;
+alter table public.reviews add column if not exists link_key text;
+create unique index if not exists reviews_link_key_idx on public.reviews(link_key) where link_key is not null;
+
+alter table public.users add column if not exists bot_started boolean not null default false;
+alter table public.users add column if not exists event_notifications boolean not null default true;

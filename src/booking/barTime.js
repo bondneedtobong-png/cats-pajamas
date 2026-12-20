@@ -99,3 +99,7 @@ export function upcomingEveningDates(n, now = new Date()) {
   }
   return out;
 }
+
+export function visitDate(date,time) {
+  return barNow(reservationInstant(date,time)).date;
+}

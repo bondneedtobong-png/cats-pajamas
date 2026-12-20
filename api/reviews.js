@@ -1,13 +1,13 @@
 import { readBody, ok, badRequest, forbidden, serverError, applyCors } from './_lib/http.js';
 import { getUser } from './_lib/session.js';
-import { getReviews, createReview, updateReview, deleteReview } from './_lib/reviews.js';
+import { getReviews, saveManual, reorderReviews, deleteReview } from './_lib/reviews.js';
 
 export default async function handler(req, res) {
   if (applyCors(req, res)) return;
   try {
     const user = await getUser(req);
 
-    // ─── GET: reviews (public = active+4★ only; admin = everything) ───────
+    // ─── GET: reviews (public = active only; admin = everything) ───────
     if (req.method === 'GET') {
       const { admin } = req.query;
       if (admin) {
@@ -22,8 +22,9 @@ export default async function handler(req, res) {
       if (!user || user.role !== 'admin') return forbidden(res);
       const body = await readBody(req);
       switch (body.action) {
-        case 'create': return ok(res, { review: await createReview(body.data || {}) });
-        case 'update': return ok(res, { review: await updateReview(body.id, body.data || {}) });
+        case 'reorder': await reorderReviews(body.ids); return ok(res, {});
+        case 'create': return ok(res, { review: await saveManual(body.data || {}) });
+        case 'update': if(!body.id)return badRequest(res,'Отзыв не найден'); return ok(res, { review: await saveManual(body.data || {},body.id) });
         case 'delete': await deleteReview(body.id); return ok(res, {});
         default: return badRequest(res, 'Неизвестное действие');
       }
@@ -31,7 +32,8 @@ export default async function handler(req, res) {
 
     return badRequest(res, 'Метод не поддерживается');
   } catch (e) {
-    if (/обязательн|не найден/.test(e.message)) return badRequest(res, e.message);
+    if(e.message==="DUPLICATE_REVIEW")return badRequest(res,"Эта ссылка уже добавлена");
+    if (/Укажите|Обновите|Проверьте|обязательн|не найден/.test(e.message)) return badRequest(res, e.message);
     return serverError(res, e);
   }
 }

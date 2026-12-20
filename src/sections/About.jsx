@@ -28,7 +28,6 @@ export default function About({ tx }) {
 
   return (
     <section id="about" className="about">
-      <div className="about__dots" />
       <div className="about__layout">
         <div className="about__inner">
           <div ref={r0} className="reveal mb-18 chapter-glow">
@@ -51,7 +50,7 @@ export default function About({ tx }) {
           </div>
         </div>
 
-        {/* Правая колонка: отзывы гостей + упоминания в изданиях. Пустые блоки
+        {/* Правая колонка: упоминания в изданиях. Пустые блоки
             не рендерятся вовсе, текст легенды при этом остаётся по центру. */}
         <AboutAside tx={tx} />
       </div>

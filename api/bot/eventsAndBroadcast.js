@@ -1,13 +1,15 @@
+import {formattedCaption,preview,registerPublishing} from './eventPublish.js';
+import {isTelegramAdmin} from '../_lib/auth.js';
 import { Composer, InlineKeyboard } from 'grammy';
 import { isTelegramStaff } from '../_lib/auth.js';
-import { getEvents, createEvent, updateEvent, deleteEvent } from '../_lib/events.js';
+import { getEvents } from '../_lib/events.js';
 import { saveEventPhoto, deleteEventPhoto, MAX_PHOTOS } from '../_lib/eventPhotos.js';
-import { sendBroadcast, forwardBroadcast } from '../_lib/broadcast.js';
-import { broadcastAudit, registerTestRun, getTestRun, forgetTestRun, TEST_TTL_MS } from '../_lib/eventTestRun.js';
+import { sendBroadcast } from '../_lib/broadcast.js';
+
 import { barEveningDate } from '../../src/booking/barTime.js';
 import {
-  CHANNEL, SITE_URL, escapeMd, fmtEventDate, eventBroadcastText,
-  resetSession, genEventId, downloadTelegramFile, channelPostUrl,
+  escapeMd, fmtEventDate, eventBroadcastText,
+  resetSession, genEventId, downloadTelegramFile,
 } from './helpers.js';
 
 export const eventsAndBroadcastComposer = new Composer();
@@ -33,45 +35,14 @@ function eventPhotoStepKb(n = 0) {
   return kb.text('‹ Отмена', 'evcancel');
 }
 
-function eventPreviewContent(d) {
-  const kb = new InlineKeyboard()
-    .text(d.notify ? '🔔 Рассылка подписчикам: ДА' : '🔕 Рассылка подписчикам: НЕТ', 'evnotify').row()
-    .text('✅ Опубликовать', 'evsave').row()
-    .text('✏️ Начать заново', 'evadd').row()
-    .text('‹ Отмена', 'evcancel');
-  const notifyLine = d.notify
-    ? '🔔 Подписчикам придёт пересланный пост из канала.'
-    : '🔕 Без рассылки в личку — только сайт и канал.';
-  const nPhotos = d.photos?.length || 0;
-  const photoLine = nPhotos ? `\n🖼 Фото: ${nPhotos}` : '';
-  const text = `Проверьте событие:\n\n*${escapeMd(d.title)}*\n📅 ${fmtEventDate(d.date)}${d.time ? ' в ' + d.time : ''}\n${escapeMd(d.description) || '(без описания)'}${photoLine}\n\n`
-    + `После публикации: событие на сайте + пост в канале${CHANNEL ? ' ' + CHANNEL : ''}.\n${notifyLine}`;
-  return { text, kb };
-}
-
-function sendEventPreview(ctx, d) {
-  const { text, kb } = eventPreviewContent(d);
-  if (d.photos?.length) {
-    return ctx.replyWithPhoto(d.photos[0].fileId, { caption: text, parse_mode: 'Markdown', reply_markup: kb });
-  }
-  return ctx.reply(text, { reply_markup: kb, parse_mode: 'Markdown' });
-}
-
-function editPreviewMessage(ctx, text, kb) {
-  const isPhoto = !!ctx.callbackQuery?.message?.photo;
-  const p = isPhoto
-    ? ctx.editMessageCaption({ caption: text, reply_markup: kb })
-    : ctx.editMessageText(text, { reply_markup: kb });
-  return p.catch(() => ctx.reply(text, { reply_markup: kb }));
-}
-
+registerPublishing(eventsAndBroadcastComposer);
 // ─── События в админ-панели ────────────────────────────────────────────────
 eventsAndBroadcastComposer.callbackQuery('ev', async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!isTelegramStaff(ctx.from.id)) return;
   resetSession(ctx);
   return ctx.editMessageText(
-    '📢 *События*\n\nНовое событие появится на сайте (страница «Афиша») и постом в канале. Рассылку подписчикам можно включить или выключить перед публикацией.',
+    '📢 *События*\n\nВыберите обычную публикацию или тест. Канал, личные уведомления и афиша переключаются отдельно.',
     { reply_markup: eventsMenuKb(), parse_mode: 'Markdown' },
   );
 });
@@ -83,11 +54,12 @@ eventsAndBroadcastComposer.callbackQuery('evcancel', async (ctx) => {
   return ctx.editMessageText('📢 *События*\n\nВыберите действие:', { reply_markup: eventsMenuKb(), parse_mode: 'Markdown' }).catch(() => {});
 });
 
-eventsAndBroadcastComposer.callbackQuery('evadd', async (ctx) => {
+eventsAndBroadcastComposer.callbackQuery(/^(evadd|evtest)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!isTelegramStaff(ctx.from.id)) return;
+  if(!isTelegramAdmin(ctx.from.id)||ctx.chat.type!=='private')return ctx.reply('Публикация доступна администраторам в личном чате.');
   ctx.session.step = 'ev_title';
-  ctx.session.draft = {};
+  ctx.session.draft = {test:ctx.callbackQuery.data==='evtest',post:true,site:true,notify:true,ids:[]};
   return ctx.editMessageText('Введите название события:', { reply_markup: CANCEL_KB });
 });
 
@@ -120,94 +92,6 @@ eventsAndBroadcastComposer.callbackQuery(/^evre:(.+)$/, async (ctx) => {
   );
 });
 
-eventsAndBroadcastComposer.callbackQuery('evnotify', async (ctx) => {
-  if (!isTelegramStaff(ctx.from.id)) return ctx.answerCallbackQuery({ text: 'Нет доступа', show_alert: true });
-  const d = ctx.session.draft;
-  if (!d?.title || !d?.date) {
-    await ctx.answerCallbackQuery();
-    resetSession(ctx);
-    return ctx.editMessageText('Черновик события утерян, начните заново.', { reply_markup: new InlineKeyboard().text('‹ Назад', 'ev') });
-  }
-  d.notify = !d.notify;
-  await ctx.answerCallbackQuery({ text: d.notify ? 'Рассылка включена' : 'Рассылка выключена' });
-  const { text, kb } = eventPreviewContent(d);
-  const isPhoto = !!ctx.callbackQuery.message?.photo;
-  const edit = isPhoto
-    ? ctx.editMessageCaption({ caption: text, parse_mode: 'Markdown', reply_markup: kb })
-    : ctx.editMessageText(text, { reply_markup: kb, parse_mode: 'Markdown' });
-  return edit.catch(() => {});
-});
-
-eventsAndBroadcastComposer.callbackQuery('evsave', async (ctx) => {
-  if (!isTelegramStaff(ctx.from.id)) return ctx.answerCallbackQuery({ text: 'Нет доступа', show_alert: true });
-  await ctx.answerCallbackQuery({ text: 'Публикую...' });
-  const d = ctx.session.draft;
-  if (!d?.title || !d?.date) {
-    resetSession(ctx);
-    return ctx.editMessageText('Черновик события утерян, начните заново.', { reply_markup: new InlineKeyboard().text('‹ Назад', 'ev') });
-  }
-  if (!d.photos?.length) {
-    return editPreviewMessage(ctx, '📷 Без фото событие опубликовать нельзя — пришлите хотя бы одно.', eventPhotoStepKb(0));
-  }
-  try {
-    const photos = d.photos || [];
-    const ev = await createEvent({
-      id: d.eventId, title: d.title, date: d.date, time: d.time, description: d.description,
-      imageUrls: photos.map(p => p.url),
-    });
-    const notify = !!d.notify;
-    resetSession(ctx);
-    const report = ['✅ Событие сохранено — уже видно на сайте (страница «Афиша»).'];
-
-    const caption = eventBroadcastText(ev, false);
-    const rsvpKb = () => new InlineKeyboard().text('🙋 Я приду', `rsvp:${ev.id}`);
-    let channelMsg = null;
-    let broadcastMsg = null;
-    if (CHANNEL) {
-      const onErr = (e) => { console.error('[bot] channel post failed:', e.message); return null; };
-      if (photos.length === 0) {
-        channelMsg = await ctx.api.sendMessage(CHANNEL, caption, { parse_mode: 'Markdown', reply_markup: rsvpKb() }).catch(onErr);
-        broadcastMsg = channelMsg;
-      } else if (photos.length === 1) {
-        channelMsg = await ctx.api.sendPhoto(CHANNEL, photos[0].fileId, { caption, parse_mode: 'Markdown', reply_markup: rsvpKb() }).catch(onErr);
-        broadcastMsg = channelMsg;
-      } else {
-        const media = photos.slice(0, MAX_PHOTOS).map((p, i) => (
-          i === 0 ? { type: 'photo', media: p.fileId, caption, parse_mode: 'Markdown' } : { type: 'photo', media: p.fileId }
-        ));
-        const groupMsgs = await ctx.api.sendMediaGroup(CHANNEL, media).catch(onErr);
-        channelMsg = Array.isArray(groupMsgs) ? groupMsgs[0] : null;
-        broadcastMsg = await ctx.api.sendMessage(CHANNEL, `🎷 *${escapeMd(ev.title)}* — подробности и «Я приду» 👇`, { parse_mode: 'Markdown', reply_markup: rsvpKb() }).catch(onErr);
-      }
-      report.push(channelMsg
-        ? `📢 Пост опубликован в канале ${CHANNEL}${photos.length ? ` (${photos.length} фото)` : ''}.`
-        : `⚠️ Пост в канал ${CHANNEL} не ушёл — проверьте, что бот админ канала.`);
-
-      const postUrl = channelPostUrl(channelMsg?.message_id);
-      if (postUrl) {
-        await updateEvent(ev.id, { channelPostUrl: postUrl })
-          .catch((e) => console.error('[bot] channel_post_url save failed:', e.message));
-      }
-    }
-
-    if (notify) {
-      let stats;
-      if (broadcastMsg) {
-        stats = await forwardBroadcast(ctx.api, broadcastMsg.chat.id, broadcastMsg.message_id);
-      } else {
-        stats = await sendBroadcast(ctx.api, caption, { replyMarkup: rsvpKb() });
-      }
-      report.push(`📨 Уведомление подписчикам: доставлено ${stats.sent} из ${stats.total}${stats.blocked ? `, бот заблокирован у ${stats.blocked}` : ''}.`);
-    }
-
-    const doneKb = new InlineKeyboard().text('‹ К событиям', 'ev').text('🏠 Меню', 'adminmenu');
-    return editPreviewMessage(ctx, report.join('\n'), doneKb);
-  } catch (e) {
-    return editPreviewMessage(ctx, `Не удалось сохранить: ${e.message}`, new InlineKeyboard().text('‹ Назад', 'ev'));
-  }
-});
-
-// Загрузка фото в мастере события
 eventsAndBroadcastComposer.on('message:photo', async (ctx, next) => {
   if (ctx.session.step !== 'ev_photos') return next();
   if (!isTelegramStaff(ctx.from.id)) return;
@@ -241,14 +125,15 @@ eventsAndBroadcastComposer.callbackQuery('evphotosdone', async (ctx) => {
     resetSession(ctx);
     return ctx.editMessageText('Черновик события утерян, начните заново.', { reply_markup: new InlineKeyboard().text('‹ Назад', 'ev') }).catch(() => {});
   }
-  d.notify = true;
-  ctx.session.step = null;
-  return sendEventPreview(ctx, d);
+  if(ctx.session.step!=='ev_photos')return;
+  await ctx.replyWithPhoto(d.photos[0].fileId,formattedCaption(d));
+  return preview(ctx,d);
 });
 
 eventsAndBroadcastComposer.callbackQuery('evphotosundo', async (ctx) => {
   if (!isTelegramStaff(ctx.from.id)) return ctx.answerCallbackQuery();
   const d = ctx.session.draft;
+  if(ctx.session.step!=='ev_photos')return ctx.answerCallbackQuery();
   if (d?.photos?.length) {
     const removed = d.photos.pop();
     await deleteEventPhoto(d.eventId, removed.url).catch(() => {});
@@ -259,135 +144,6 @@ eventsAndBroadcastComposer.callbackQuery('evphotosundo', async (ctx) => {
   const n = d?.photos?.length || 0;
   return ctx.editMessageText(eventPhotoStepText(n), { reply_markup: eventPhotoStepKb(n) })
     .catch(() => ctx.reply(eventPhotoStepText(n), { reply_markup: eventPhotoStepKb(n) }));
-});
-
-// ─── Тестовый прогон афиши ─────────────────────────────────────────────────
-const TEST_PHOTO = `${SITE_URL}/uploads/team/live-music.jpg`;
-
-function testReportKb(eventId, url) {
-  const kb = new InlineKeyboard();
-  if (url) kb.url('Открыть пост', url).row();
-  return kb.text('🗑 Удалить сейчас', `evtestdel:${eventId}`).row().text('‹ К событиям', 'ev');
-}
-
-async function cleanupTestRun(api, eventId, reason) {
-  const run = getTestRun(eventId);
-  if (!run) return null;
-  forgetTestRun(eventId);
-  if (run.timer) clearTimeout(run.timer);
-  const errors = [];
-  for (const mid of run.channelMessageIds || []) {
-    await api.deleteMessage(CHANNEL, mid).catch((e) => errors.push(`пост ${mid}: ${e.message}`));
-  }
-  await deleteEvent(eventId)
-    .then(result => { if (result?.cleanupPending) errors.push(result.warning); })
-    .catch((e) => errors.push(`событие: ${e.message}`));
-
-  const done = errors.length
-    ? `🧪 Тестовый прогон убран частично (${reason}).\n⚠️ ${errors.join('; ')}`
-    : `🧪 Тестовый прогон завершён (${reason}).\nПост удалён из канала, событие снято с сайта.`;
-  if (run.reportChatId && run.reportMessageId) {
-    await api.editMessageText(run.reportChatId, run.reportMessageId, done, {
-      reply_markup: new InlineKeyboard().text('‹ К событиям', 'ev').text('🏠 Меню', 'adminmenu'),
-    }).catch(() => {});
-  }
-  return { errors };
-}
-
-eventsAndBroadcastComposer.callbackQuery('evtest', async (ctx) => {
-  if (!isTelegramStaff(ctx.from.id)) return ctx.answerCallbackQuery({ text: 'Нет доступа', show_alert: true });
-  await ctx.answerCallbackQuery({ text: 'Запускаю прогон…' });
-  resetSession(ctx);
-  if (!CHANNEL) {
-    return ctx.editMessageText('Канал не настроен (TELEGRAM_CHANNEL) — прогонять нечего.',
-      { reply_markup: new InlineKeyboard().text('‹ Назад', 'ev') });
-  }
-
-  const stamp = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  let ev;
-  try {
-    ev = await createEvent({
-      title: `Технический прогон ${stamp}`,
-      date: barEveningDate(),
-      time: '',
-      description: 'Проверка публикации афиши. Событие и пост удалятся автоматически через 30 секунд.',
-      imageUrls: [TEST_PHOTO],
-    });
-  } catch (e) {
-    return ctx.editMessageText(`Не удалось создать тестовое событие: ${e.message}`,
-      { reply_markup: new InlineKeyboard().text('‹ Назад', 'ev') });
-  }
-
-  const caption = `🧪 *ТЕСТ*\n\n${eventBroadcastText(ev, false)}\n\n_Служебный пост, удалится через 30 секунд._`;
-  const channelMsg = await ctx.api
-    .sendPhoto(CHANNEL, TEST_PHOTO, { caption, parse_mode: 'Markdown' })
-    .catch((e) => { console.error('[bot] test channel post failed:', e.message); return null; });
-
-  let audit = null;
-  try { audit = await broadcastAudit(); } catch (e) { console.error('[bot] audit failed:', e.message); }
-  let forwarded = 0;
-  if (channelMsg) {
-    const adminIds = (process.env.TELEGRAM_ADMIN_IDS || '').split(',').map((x) => x.trim()).filter(Boolean);
-    const staffIds = new Set([String(ctx.from.id), ...adminIds]);
-    for (const id of staffIds) {
-      const ok = await ctx.api.forwardMessage(id, channelMsg.chat.id, channelMsg.message_id)
-        .then(() => true).catch(() => false);
-      if (ok) forwarded += 1;
-    }
-  }
-
-  const lines = [
-    '🧪 *Тестовый прогон*',
-    '',
-    channelMsg ? `📢 Пост в канале ${CHANNEL} — опубликован.` : `⚠️ Пост в канал ${CHANNEL} не ушёл: бот не админ канала?`,
-    `🌐 Событие на сайте: ${SITE_URL}/#events (обновите страницу).`,
-  ];
-  if (audit) {
-    lines.push(
-      '',
-      '📨 *Рассылка (только подсчёт, никому не отправлено):*',
-      `• аккаунтов всего: ${audit.accounts}`,
-      `• связаны с телеграмом: ${audit.withTelegram}`,
-      `• получили бы пост: ${audit.reachable}`,
-      `• заблокировали бота: ${audit.blocked}`,
-      `• регистрировались на сайте без телеграма: ${audit.siteOnly} (им бот написать не может)`,
-    );
-  } else {
-    lines.push('', '⚠️ Не удалось посчитать аудиторию рассылки — смотрите логи API.');
-  }
-  lines.push('', `↩️ Пересылка проверена на администраторах: доставлено ${forwarded}.`);
-  lines.push('', '⏳ Через 30 секунд пост и событие удалятся сами.');
-
-  const url = channelPostUrl(channelMsg?.message_id);
-  const report = await ctx.editMessageText(lines.join('\n'), {
-    parse_mode: 'Markdown',
-    reply_markup: testReportKb(ev.id, url),
-  }).catch(() => null);
-
-  const run = registerTestRun({
-    eventId: ev.id,
-    channelMessageIds: channelMsg ? [channelMsg.message_id] : [],
-    reportChatId: report?.chat?.id || ctx.chat?.id,
-    reportMessageId: report?.message_id || ctx.callbackQuery?.message?.message_id,
-    timer: null,
-  });
-  run.timer = setTimeout(() => {
-    cleanupTestRun(ctx.api, ev.id, 'по таймеру').catch((e) => console.error('[bot] test cleanup failed:', e.message));
-  }, TEST_TTL_MS);
-  if (typeof run.timer.unref === 'function') run.timer.unref();
-  return report;
-});
-
-eventsAndBroadcastComposer.callbackQuery(/^evtestdel:(.+)$/, async (ctx) => {
-  if (!isTelegramStaff(ctx.from.id)) return ctx.answerCallbackQuery({ text: 'Нет доступа', show_alert: true });
-  const eventId = ctx.match[1];
-  if (!getTestRun(eventId)) {
-    await ctx.answerCallbackQuery({ text: 'Уже удалено' });
-    return ctx.editMessageText('🧪 Тестовый прогон уже убран.',
-      { reply_markup: new InlineKeyboard().text('‹ К событиям', 'ev').text('🏠 Меню', 'adminmenu') }).catch(() => {});
-  }
-  await ctx.answerCallbackQuery({ text: 'Убираю…' });
-  return cleanupTestRun(ctx.api, eventId, 'вручную');
 });
 
 // ─── Рассылка (bc) ─────────────────────────────────────────────────────────
@@ -433,7 +189,7 @@ eventsAndBroadcastComposer.callbackQuery('bcsend', async (ctx) => {
 eventsAndBroadcastComposer.on('message:text', async (ctx, next) => {
   const step = ctx.session.step;
   if (!isTelegramStaff(ctx.from.id)) return next();
-  if (!step || !['bc_text', 'ev_title', 'ev_date', 'ev_time', 'ev_desc'].includes(step)) return next();
+  if (!step || !['ev_ids','bc_text', 'ev_title', 'ev_date', 'ev_time', 'ev_desc'].includes(step)) return next();
 
   const text = ctx.message.text.trim();
   if (text === '/cancel') {
@@ -441,6 +197,12 @@ eventsAndBroadcastComposer.on('message:text', async (ctx, next) => {
     return ctx.reply('Отменено.', { reply_markup: new InlineKeyboard().text('‹ Админ-панель', 'adminmenu') });
   }
 
+  if(step==='ev_ids'){
+    const ids=[...new Set(text.split(/[\s,]+/).filter(Boolean))];
+    if(!ids.length||ids.length>20||ids.some(x=>!/^\d{1,16}$/.test(x)))return ctx.reply('Укажите от 1 до 20 числовых ID.');
+    ctx.session.draft.ids=ids;
+    return preview(ctx,ctx.session.draft);
+  }
   if (step === 'bc_text') {
     ctx.session.draft.broadcastText = text.slice(0, 3500);
     ctx.session.step = null;
@@ -452,17 +214,18 @@ eventsAndBroadcastComposer.on('message:text', async (ctx, next) => {
   }
 
   if (step === 'ev_title') {
+    if (text.length>100)return ctx.reply("До 100 символов в названии.");
     if (!text) return ctx.reply('Название не может быть пустым. Введите название события:', { reply_markup: CANCEL_KB });
     ctx.session.draft.title = text;
     ctx.session.step = 'ev_date';
-    return ctx.reply('Введите дату в формате ДД.ММ.ГГГГ (например 15.08.2026):', { reply_markup: CANCEL_KB });
+    return ctx.reply('Введите дату в формате ДД.ММ.ГГГГ (например 15.08.2027):', { reply_markup: CANCEL_KB });
   }
 
   if (step === 'ev_date') {
     const m = text.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
     const iso = m ? `${m[3]}-${m[2]}-${m[1]}` : null;
-    if (!iso || Number.isNaN(new Date(iso).getTime())) {
-      return ctx.reply('Не получилось распознать дату. Введите в формате ДД.ММ.ГГГГ, например 15.08.2026:', { reply_markup: CANCEL_KB });
+    if (!iso || Number.isNaN(new Date(iso).getTime()) || new Date(iso).toISOString().slice(0,10)!==iso || iso<barEveningDate()) {
+      return ctx.reply('Не получилось распознать дату. Введите в формате ДД.ММ.ГГГГ, например 15.08.2027:', { reply_markup: CANCEL_KB });
     }
     ctx.session.draft.date = iso;
     ctx.session.step = 'ev_time';
@@ -479,6 +242,9 @@ eventsAndBroadcastComposer.on('message:text', async (ctx, next) => {
   }
 
   if (step === 'ev_desc') {
+    if(text.length>800)return ctx.reply('Сократите описание до 800 символов.');
+    const trim=ctx.message.text.length-ctx.message.text.trimStart().length;
+    ctx.session.draft.entities=(ctx.message.entities||[]).filter(e=>text!=='-'&&e.offset>=trim&&e.offset+e.length<=trim+text.length&&['bold','italic','underline','strikethrough','spoiler','text_link','code','pre','blockquote'].includes(e.type)).map(e=>({...e,offset:e.offset-trim}));
     ctx.session.draft.description = text === '-' ? '' : text;
     ctx.session.draft.eventId = ctx.session.draft.eventId || genEventId();
     ctx.session.draft.photos = ctx.session.draft.photos || [];

@@ -9,11 +9,11 @@ export default async function handler(req, res) {
   try {
     const user = await getUser(req);
 
-    // ─── GET: menu list (public = active only; admin = everything) ────────
+    // ─── GET: menu list (admin only) ────────
     if (req.method === 'GET') {
+      if (user?.role !== 'admin') return forbidden(res);
       const { admin } = req.query;
       if (admin) {
-        if (!user || user.role !== 'admin') return forbidden(res);
         return ok(res, { cocktails: await getCocktails({ activeOnly: false }) });
       }
       return ok(res, { cocktails: await getCocktails({ activeOnly: true }) });

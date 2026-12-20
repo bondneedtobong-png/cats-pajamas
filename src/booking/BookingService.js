@@ -41,11 +41,11 @@ const BookingService = {
     return d.reservations;
   },
   /** Admin: all reservations with optional filters {date,tableId,status,source}. */
-  async getReservations(filters = {}) {
+  async getReservations(filters = {}, signal) {
     const q = new URLSearchParams(
       Object.fromEntries(Object.entries(filters).filter(([, v]) => v != null && v !== ''))
     ).toString();
-    const d = await apiFetch('/api/reservations' + (q ? `?${q}` : ''));
+    const d = await apiFetch('/api/reservations' + (q ? `?${q}` : ''), { signal });
     return d.reservations;
   },
   async createReservation(p) {

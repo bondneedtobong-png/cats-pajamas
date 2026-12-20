@@ -23,7 +23,6 @@ import ApplicationsService from '../team/ApplicationsService.js';
 //
 // Цитата берётся из карточки бармена (current.quote). Если цитата в БД ещё не
 // заполнена — выводим атмосферный дефолтный текст без длинного тире (правило Jar Binks).
-const DEFAULT_QUOTE = 'Хороший коктейль, как и хороший джаз: строится на импровизации и безупречном вкусе.';
 
 /**
  * Дуга ряда аватарок: гладкая парабола, приподнятая к центру (как бровь).
@@ -139,31 +138,9 @@ const PHOTO_FOCUS = {
 const DEFAULT_FOCUS = { size: 'cover', pos: '50% 22%' };
 const focusFor = (url) => PHOTO_FOCUS[(url || '').split('/').pop()] || DEFAULT_FOCUS;
 
-/** Знак-креманка для пустых слотов — вместо серого прямоугольника. */
-function CoupeSign() {
-  return (
-    <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"
-      fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
-      <path d="M3.5 5.5 L20.5 5.5 L12 15 Z" />
-      <path d="M12 15 L12 20 M8 20 L16 20" />
-    </svg>
-  );
-}
-
-/**
- * Кадр ленты: фото или заглушка «снимок скоро».
- * Подписей под кадрами нет — владелец убрал их 2026-08-27 («ЗА СТОЙКОЙ» и
- * прочее): фотографии говорят сами за себя. Тексты tx.teamShot* остались в
- * src/data.js на случай возврата.
- */
-function Shot({ url, kind, alt, soon }) {
-  return (
-    <figure className={`tm3__shot tm3__shot--${kind}${url ? '' : ' tm3__shot--empty'}`}>
-      {url
-        ? <img src={url} alt={alt} decoding="async" />
-        : <span className="tm3__shot-stub"><CoupeSign /><span className="tm3__shot-soon">{soon}</span></span>}
-    </figure>
-  );
+function Shot({ url, kind, alt }) {
+  if (!url) return null;
+  return <figure className={`tm3__shot tm3__shot--${kind}`}><img src={url} alt={alt} decoding="async" /></figure>;
 }
 
 /**
@@ -182,20 +159,22 @@ function Shot({ url, kind, alt, soon }) {
  * декодированные битмапы в памяти — при семи барменах это была бы сотня
  * мегабайт на слабой машине.
  */
-function ShotsGroup({ member, active, soon }) {
+function ShotsGroup({ member, active }) {
   return (
     <div className={`tm3__shots${active ? ' tm3__shots--on' : ''}`} aria-hidden={!active}>
-      <Shot kind="work" url={member.photoWorkUrl} soon={soon} alt={`${member.name} за работой`} />
-      <Shot kind="hero" url={member.photoUrl} soon={soon} alt={member.name} />
-      <Shot kind="fun" url={member.photoFunUrl} soon={soon} alt={`${member.name}, кадр вне смены`} />
+      <Shot kind="work" url={member.photoWorkUrl} alt={`${member.name} за работой`} />
+      <Shot kind="hero" url={member.photoUrl} alt={member.name} />
+      <Shot kind="fun" url={member.photoFunUrl} alt={`${member.name}, кадр вне смены`} />
     </div>
   );
 }
 
-export default function Team({ tx }) {
-  const [members,  setMembers]  = useState([]);
-  const [idx,      setIdx]      = useState(0);
-  const [loading,  setLoading]  = useState(true);
+export default function Team({ tx, preview }) {
+  const [publicMembers,  setMembers]  = useState([]);
+  const [publicIndex,      setIdx]      = useState(0);
+  const members = preview?.members ?? publicMembers;
+  const idx = preview?.index ?? publicIndex;
+  const [loading,  setLoading]  = useState(!preview);
   const [showForm, setShowForm] = useState(false);
   const [bioOpen,  setBioOpen]  = useState(false);
   const r0 = useReveal(0);
@@ -206,6 +185,7 @@ export default function Team({ tx }) {
 
   useEffect(() => {
     let alive = true;
+    if(preview)return;
     TeamService.getPublic()
       .then(list => { if (alive) { setMembers(list); setIdx(pickInitial(list)); } })
       .catch(() => { if (alive) setMembers([]); })
@@ -234,17 +214,10 @@ export default function Team({ tx }) {
 
   return (
     <section id="team" className="team" ref={sectionRef}>
-      {/* Фон главы: вертикальные флейты стойки + дуги света над ней. */}
-      <div className="bg-flute-arcs" />
       <div className="team__inner team__inner--stage">
-        {/* TODO(2026-08-27): метка главы временно скрыта по ТЗ владельца —
-            вернуть после утверждения новой раскладки. Нумерация глав в
-            src/data.js не тронута. */}
-        {false && (
-          <div ref={r0} className="reveal chapter-glow" style={{ textAlign: 'center' }}>
-            <span className="sec-label">{tx.teamLabel}</span>
-          </div>
-        )}
+        <div ref={r0} className="reveal chapter-glow" style={{marginBottom:32}}>
+          <span className="sec-label">{tx.teamLabel}</span>
+        </div>
 
         {loading && <p className="team__note">{tx.teamLoading}</p>}
         {!loading && !current && <p className="team__note">{tx.teamEmpty}</p>}
@@ -271,36 +244,26 @@ export default function Team({ tx }) {
                       backgroundPosition: focus.pos,
                     }}
                     aria-pressed={i === idx}
-                    onClick={() => { setIdx(i); setBioOpen(false); }}
+                    onClick={() => { if(preview)preview.choose(m.id); else setIdx(i); setBioOpen(false); }}
                   >
                     {!m.photoUrl && <span className="tm3__ava-letter">{m.name.slice(0, 1)}</span>}
-                    <span className="tm3__ava-name">{m.name}</span>
+                    <span className="tm3__ava-name">{m.name || 'Новый'}{preview && !m.active?' · скрыт':''}</span>
                   </button>
                 );
               })}
             </nav>
 
-            {/* Три кадра — главный акцент секции (приоритет №1 у владельца):
-                «за стойкой» слева, парадный портрет по центру, «вне смены»
-                справа. Блок забирает всю высоту, не занятую остальным.
-                У кого фото ещё нет — слот со знаком-креманкой и «Снимок скоро»
-                (сейчас так у Шамусара оба кадра, у Александра и Дениса — «вне
-                смены»; появятся в админке — подхватятся сами). */}
-            {/* Тело секции — три колонки вокруг фотографий (макет владельца
-                2026-08-29): цитата слева, кадры по центру, описание справа.
-                Раньше обе плашки лежали ПОД кадрами во всю ширину — текста в
-                них мало, и рамки стояли полупустыми, а кадрам не хватало
-                высоты. Сбоку текст занимает ту же высоту, что и фото, и пустота
-                уходит сама. На телефоне колонок нет — см. медиазапрос. */}
             <div className="tm3__body">
-              <figure className="tm3__quote">
+              {current.quote?.trim() && <figure className="tm3__quote">
                 <QuoteFrame />
-                <blockquote className="tm3__quote-text">{current?.quote?.trim() || DEFAULT_QUOTE}</blockquote>
-              </figure>
+                <blockquote className="tm3__quote-text">{current.quote.trim()}
+                  {current.quoteSource && <cite>{current.quoteSource}</cite>}
+                </blockquote>
+              </figure>}
 
               <div className="tm3__stage">
                 {members.map((m, i) => (
-                  <ShotsGroup key={m.id} member={m} active={i === idx} soon={tx.teamShotSoon} />
+                  <ShotsGroup key={m.id} member={m} active={i === idx} />
                 ))}
               </div>
 

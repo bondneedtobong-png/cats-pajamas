@@ -2,7 +2,7 @@ import { apiFetch } from '../api.js';
 
 /** Client-side reviews API wrapper — same channel-agnostic pattern as the others. */
 const ReviewsService = {
-  /** Public — active + rating>=4 only, newest first. */
+  reorder(ids){return apiFetch('/api/reviews',{method:'POST',body:{action:'reorder',ids}})},
   async getPublic() {
     const d = await apiFetch('/api/reviews', { auth: false });
     return d.reviews;

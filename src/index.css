@@ -73,7 +73,7 @@ html { scroll-behavior: smooth; }
   --aubergine-950: #140B12; /* темнее — края виньетки */
 }
 
-[data-theme="A"] {
+[data-theme="A"], #root:has(.adm-root) {
   --bg:         var(--aubergine-900);
   --bg2:        var(--aubergine-800);
   --bg3:        var(--aubergine-950);
@@ -403,10 +403,14 @@ html { scroll-behavior: smooth; }
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg);
 }
 .hero__bg {
   position: absolute; inset: 0;
+  pointer-events: none;
+  /* Уводим только фон, сохраняя плотность логотипа, карточек и кнопок. */
+  --silk-fade: linear-gradient(to bottom, black 0% 54%, rgba(0,0,0,.87) 65%, rgba(0,0,0,.42) 79%, rgba(0,0,0,.08) 89%, transparent 96%);
+  -webkit-mask-image: var(--silk-fade);
+  mask-image: var(--silk-fade);
   overflow: hidden;
 }
 .hero__bg canvas { display: block; }
@@ -600,13 +604,6 @@ html { scroll-behavior: smooth; }
   padding: clamp(70px, 12vh, 130px) 6%;
   position: relative;
   overflow: hidden;
-}
-.about__dots {
-  position: absolute; inset: 0;
-  background-image: radial-gradient(rgba(var(--gold-rgb),.18) 1px, transparent 1px);
-  background-size: 48px 48px;
-  pointer-events: none;
-  opacity: .55;
 }
 .about__inner { position: relative; z-index: 1; max-width: 820px; margin: 0 auto; text-align: center; }
 /* Раскладка «Легенды»: на широком экране текст остаётся по центру полосы
@@ -1219,13 +1216,6 @@ html { scroll-behavior: smooth; }
   position: relative;
   overflow: hidden;
 }
-.events__dots {
-  position: absolute; inset: 0;
-  background-image: radial-gradient(rgba(var(--gold-rgb),.18) 1px, transparent 1px);
-  background-size: 48px 48px;
-  pointer-events: none;
-  opacity: .35;
-}
 .events__inner { max-width: 940px; margin: 0 auto; position: relative; z-index: 1; width: 100%; }
 .events__title {
   font-family: 'Baskerville', serif;
@@ -1508,7 +1498,7 @@ html { scroll-behavior: smooth; }
   display: flex;
   align-items: center;
 }
-/* Faint dot texture for depth, matches the old .events__dots treatment */
+/* Faint dot texture for depth */
 .shelf__dots {
   position: absolute; inset: 0;
   background-image: radial-gradient(rgba(var(--gold-rgb),.14) 1px, transparent 1px);
@@ -2778,7 +2768,6 @@ html { scroll-behavior: smooth; }
   overflow: hidden;
   padding: clamp(22px, 3.6vh, 46px) 6%;
   /* Своего фона нет — просвечивает глобальный .site-bg. */
-  border-top: 1px solid var(--border);
 }
 .footer__sign {
   position: relative; z-index: 1;
@@ -3097,7 +3086,7 @@ html { scroll-behavior: smooth; }
   max-width: 90vw;
   height: 340px;
   background: radial-gradient(
-    ellipse 450px 220px at 50% 40%,
+    ellipse 50% 50% at 50% 40%,
     rgba(var(--gold-rgb), .10) 0%,
     rgba(var(--gold-rgb), .04) 45%,
     rgba(var(--gold-rgb), 0) 75%
@@ -3111,45 +3100,25 @@ html { scroll-behavior: smooth; }
    текст. */
 .chapter-glow > * { position: relative; z-index: 1; }
 
-/* ── Глава III «Бармены»: флейты + дуги ───────────────────────────────────
-   Два слоя на одном элементе: вертикальные штрихи-флейты (как рифление на
-   барной стойке) и концентрические дуги от точки ниже секции — след от
-   света над стойкой. Оба статичные. */
-.bg-flute-arcs {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-}
-.bg-flute-arcs::before {
+/* Общая фактура главной. Узор привязан к краям экрана, а не к границам глав. */
+.app { isolation: isolate; }
+.app::before {
   content: '';
-  position: absolute;
+  position: fixed;
   inset: 0;
-  background-image: repeating-linear-gradient(90deg,
-    rgba(var(--gold-rgb), .05) 0 1px, transparent 1px 13px);
-}
-.bg-flute-arcs::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: repeating-radial-gradient(circle at 50% 135%,
-    transparent 0 22px, rgba(var(--gold-rgb), .05) 22px 23px,
-    transparent 23px 45px);
-}
-
-/* ── Главы V–VI: дорожка винила ───────────────────────────────────────────
-   Один слой на обе главы сразу — обёртка .chapters-vinyl в App.jsx. Футер
-   (финальная плашка со ссылкой на правила бронирования) в обёртку не входит
-   и декора не получает. */
-.chapters-vinyl { position: relative; }
-.bg-vinyl {
-  position: absolute;
-  inset: 0;
+  z-index: -1;
   pointer-events: none;
-  z-index: 0;
-  background: repeating-radial-gradient(circle at 100% 0%,
-    transparent 0 5px, rgba(var(--gold-rgb), .06) 5px 6px,
-    transparent 6px 11px);
+  background:
+    repeating-radial-gradient(ellipse 64vw 95vh at -23vw 28%,
+      transparent 0 19px, rgba(var(--gold-rgb), .075) 20px, transparent 21px 30px),
+    repeating-radial-gradient(ellipse 64vw 95vh at 123vw 75%,
+      transparent 0 19px, rgba(var(--gold-rgb), .055) 20px, transparent 21px 30px);
+  --edge-fade: linear-gradient(90deg, black, transparent 22%, transparent 78%, black);
+  -webkit-mask-image: var(--edge-fade);
+  mask-image: var(--edge-fade);
+}
+@media (max-width: 760px) {
+  .app::before { opacity: .55; }
 }
 
 /* ═══ Глобальный фон сайта — размечен один раз в index.html ═════════════════
@@ -3190,3 +3159,7 @@ html { scroll-behavior: smooth; }
   .hero__curtain-l, .hero__curtain-r { animation: none; will-change: auto; }
   .nav__mobile { transition: none; }
 }
+
+.tm3__quote-text cite{display:block;font:italic 14px/1.35 Involve,serif;color:var(--gold-hover);margin-top:12px}
+.tm3__stage{grid-column:2}
+.tm3__about{grid-column:3}

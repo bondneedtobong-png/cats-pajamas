@@ -1,3 +1,4 @@
+import {reservationInstant,visitDate,barNow} from '../booking/barTime.js';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import AuthService from '../auth/AuthService.js';
@@ -72,7 +73,7 @@ function Avatar({ user, size = 'sm' }) {
       className={`prof-avatar prof-avatar--${size}`}
       style={{ background: color + '22', color, borderColor: color + '55' }}
     >
-      {initialsOf(user.name || user.phone)}
+      {initialsOf(user.name || user.phone || user.email)}
     </div>
   );
 }
@@ -85,8 +86,7 @@ function formatDate(dateStr) {
 }
 
 function isFuture(date, time) {
-  const dt = new Date(`${date}T${time}:00`);
-  return dt > new Date();
+  return reservationInstant(date,time)>new Date();
 }
 
 function pluralize(n, one, few, many) {
@@ -104,9 +104,7 @@ const pluralBookings = (n) => pluralize(n, 'бронь', 'брони', 'брон
  * завтра в 01:00 — это «завтра», хотя до неё меньше суток.
  */
 function whenLabel(dateStr) {
-  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const days = Math.round((midnight(new Date(y, m - 1, d)) - midnight(new Date())) / 86400000);
+  const days = (Date.parse(dateStr)-Date.parse(barNow().date))/86400000;
   if (days < 0) return '';
   if (days === 0) return 'Сегодня';
   if (days === 1) return 'Завтра';
@@ -255,7 +253,7 @@ function GuestCard({ user, onSaved, loyalty, loyaltyError, onRetryLoyalty }) {
         )}
 
         <p className="prof-card__contacts">
-          {phone && <span>{phone}</span>}
+          {phone && <span>{phone}</span>}{user.email&&<span>{user.email}</span>}
           {user.telegramId && <span>Telegram ID {user.telegramId}</span>}
         </p>
       </div>
@@ -288,16 +286,16 @@ function GuestCard({ user, onSaved, loyalty, loyaltyError, onRetryLoyalty }) {
 
 /* ─────────────────────── Карточка брони ─────────────────────── */
 
-function ReservationCard({ r, featured = false, onCancel, onPay, busyCancel, busyPay }) {
+function ReservationCard({ r, featured = false, onCancel, busyCancel }) {
   const canCancel = isFuture(r.date, r.timeFrom) && (r.status === 'confirmed' || r.status === 'pending');
-  const when = featured ? whenLabel(r.date) : '';
+  const when = featured ? whenLabel(visitDate(r.date,r.timeFrom)) : '';
   return (
     <div className={`prof-res-card${featured ? ' prof-res-card--featured' : ''}`}>
       <div className="prof-res-card__top">
         <div className="prof-res-card__meta">
-          <span className="prof-res-card__table">{r.tableId}</span>
-          <span className="prof-res-card__date">{formatDate(r.date)}</span>
-          <span className="prof-res-card__time">{r.timeFrom} – {r.timeTo}</span>
+          <span className="prof-res-card__table">{r.tableId||'Без выбора стола'}</span>
+          <span className="prof-res-card__date">{formatDate(visitDate(r.date,r.timeFrom))}</span>
+          <span className="prof-res-card__time">{r.timeFrom}{r.tableId?' – '+r.timeTo:' · Самара'}</span>
           <span className="prof-res-card__guests">{r.guestsCount} гост.</span>
         </div>
         <span className={`prof-res-card__status prof-status prof-status--${r.status}`}>
@@ -311,12 +309,7 @@ function ReservationCard({ r, featured = false, onCancel, onPay, busyCancel, bus
       {r.depositPrice > 0 && (
         <div className="prof-res-card__deposit">
           <span>Депозит {r.depositPrice} ₽ · {DEPOSIT_LABELS[r.depositStatus] || r.depositStatus}</span>
-          {r.depositStatus === 'pending' && r.demoPaymentAvailable && ['pending', 'confirmed'].includes(r.status) && (
-            <button className="prof-pay-btn" onClick={() => onPay(r)} disabled={busyPay}>
-              {busyPay ? 'Проверяем демо…' : `Демо-оплата ${r.depositPrice} ₽`}
-            </button>
-          )}
-          {r.depositStatus === 'pending' && !r.demoPaymentAvailable && <span>Способ внесения уточните у бармена. Онлайн-оплата пока недоступна.</span>}
+          {r.depositStatus === 'pending' && <span>Способ внесения уточните у бармена. Онлайн-оплата пока недоступна.</span>}
         </div>
       )}
 
@@ -346,7 +339,6 @@ export default function ProfilePage() {
   const [loyalty,      setLoyalty]      = useState(null);
   const [loyaltyError, setLoyaltyError] = useState(false);
   const [cancellingId, setCancellingId] = useState(null);
-  const [payingId,     setPayingId]     = useState(null);
 
   const loadReservations = useCallback(() => {
     setResLoading(true);
@@ -371,6 +363,12 @@ export default function ProfilePage() {
     loadReservations();
     loadLoyalty();
   }, []);
+
+  useEffect(()=>{
+    const reload=()=>{if(!document.hidden&&AuthService.isAuthenticated())loadReservations()};
+    window.addEventListener('focus',reload);
+    return ()=>window.removeEventListener('focus',reload);
+  },[loadReservations]);
 
   useEffect(() => {
     const syncAuth = () => {
@@ -399,7 +397,7 @@ export default function ProfilePage() {
     // (бармен не закрыл вчерашнюю бронь), выносить наверх нечего.
     const first = active
       .filter(r => isFuture(r.date, r.timeFrom))
-      .sort((a, b) => (a.date + a.timeFrom).localeCompare(b.date + b.timeFrom))[0] || null;
+      .sort((a, b) => reservationInstant(a.date,a.timeFrom)-reservationInstant(b.date,b.timeFrom))[0] || null;
     return {
       upcoming: first,
       otherActive: active.filter(r => r !== first),
@@ -428,27 +426,6 @@ export default function ProfilePage() {
     }
   }
 
-  // Демо-оплата депозита (мок-провайдер, без реального эквайринга) —
-  // подтверждение брони это НЕ заменяет, его делает бармен.
-  async function handlePayDeposit(r) {
-    const ok = await confirm({
-      title: 'Проверить демо-оплату?',
-      message: `Демонстрация депозита ${r.depositPrice} ₽ за стол ${r.tableId}. Деньги не списываются, депозит не вносится и не засчитывается в счёт заказа.`,
-      confirmLabel: 'Запустить демо',
-    });
-    if (!ok) return;
-    setPayingId(r.id);
-    try {
-      await BookingService.payDeposit(r.id);
-      loadReservations();
-      toast.success('Демо завершено. Деньги не списаны, депозит не внесён.');
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setPayingId(null);
-    }
-  }
-
   function handleLogout() {
     AuthService.logout();
     navigate('/', { replace: true });
@@ -456,7 +433,7 @@ export default function ProfilePage() {
 
   if (!user) return null;
 
-  const cardProps = { onCancel: handleCancel, onPay: handlePayDeposit };
+  const cardProps = { onCancel: handleCancel };
 
   return (
     <div className="prof-root" data-theme="A">
@@ -468,7 +445,7 @@ export default function ProfilePage() {
         <div className="prof-header__divider" />
         <span className="prof-header__title">ЛИЧНЫЙ КАБИНЕТ</span>
         <div style={{ flex: 1 }} />
-        <Link to="/booking" className="prof-header__link">← К плану зала</Link>
+        <Link to="/booking" className="prof-header__link">← К бронированию</Link>
         <button className="prof-header__logout" onClick={handleLogout}>Выйти</button>
       </header>
 
@@ -502,7 +479,6 @@ export default function ProfilePage() {
               <ReservationCard
                 r={upcoming} featured {...cardProps}
                 busyCancel={cancellingId === upcoming.id}
-                busyPay={payingId === upcoming.id}
               />
             )}
           </Tile>
@@ -514,7 +490,6 @@ export default function ProfilePage() {
                   <ReservationCard
                     key={r.id} r={r} {...cardProps}
                     busyCancel={cancellingId === r.id}
-                    busyPay={payingId === r.id}
                   />
                 ))}
               </div>
@@ -540,9 +515,9 @@ export default function ProfilePage() {
                     <div key={r.id} className="prof-res-card prof-res-card--past">
                       <div className="prof-res-card__top">
                         <div className="prof-res-card__meta">
-                          <span className="prof-res-card__table">{r.tableId}</span>
-                          <span className="prof-res-card__date">{formatDate(r.date)}</span>
-                          <span className="prof-res-card__time">{r.timeFrom} – {r.timeTo}</span>
+                          <span className="prof-res-card__table">{r.tableId||'Без выбора стола'}</span>
+                          <span className="prof-res-card__date">{formatDate(visitDate(r.date,r.timeFrom))}</span>
+                          <span className="prof-res-card__time">{r.timeFrom}{r.tableId?' – '+r.timeTo:' · Самара'}</span>
                         </div>
                         <span className={`prof-res-card__status prof-status prof-status--${r.status}`}>
                           {STATUS_LABELS[r.status] || STATUS_LABELS.completed}

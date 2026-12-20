@@ -1,14 +1,15 @@
+import TeamBoard from './TeamBoard.jsx';
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import AuthService from '../auth/AuthService.js';
 import BookingService from '../booking/BookingService.js';
 import FloorPlanSvg from '../booking/FloorPlanSvg.jsx';
-import { upcomingEveningDates, barEveningDate, WORKING_HOURS, SLOT_STEP_MIN, LAST_SLOT_BEFORE_CLOSE_MIN, minToTime, reservationInstant } from '../booking/barTime.js';
+import { upcomingEveningDates, barEveningDate, WORKING_HOURS, SLOT_STEP_MIN, LAST_SLOT_BEFORE_CLOSE_MIN, minToTime, visitDate, reservationInstant } from '../booking/barTime.js';
 import { activeSeats } from '../booking/tablesConfig.js';
 import '../booking/booking.css';
 import CocktailsService from '../menu/CocktailsService.js';
 import EventsService from '../events/EventsService.js';
-import ReviewsService from '../reviews/ReviewsService.js';
+import TabReviews from '../reviews/TabReviews.jsx';
 import PressService from '../press/PressService.js';
 import TeamService from '../team/TeamService.js';
 import ApplicationsService from '../team/ApplicationsService.js';
@@ -16,19 +17,21 @@ import GuestsService from './GuestsService.js';
 import { useFeedback } from '../ui/FeedbackProvider.jsx';
 import { usePageMeta } from '../usePageMeta.js';
 import './admin.css';
+import './workspace.css';
+import { Gallery, EditRecord, roles, access, titles } from './Workspace.jsx';
 
 const SOURCE_LABELS = {
-  web:           { text: 'Сайт',    color: '#9B5DE5' },
-  phone_manual:  { text: 'Звонок',  color: '#D4A843' },
-  telegram_bot:  { text: 'Telegram',color: '#0088cc' },
+  web:           { text: 'Сайт' },
+  phone_manual:  { text: 'Звонок' },
+  telegram_bot:  { text: 'Telegram' },
 };
 const STATUS_LABELS = {
-  pending:   { text: 'Ждёт бармена', color: '#D4A843' },
-  confirmed: { text: 'Подтверждена', color: '#22c55e' },
-  seated:    { text: 'За столом',    color: '#9B5DE5' },
-  cancelled: { text: 'Отменена',     color: '#6b7280' },
-  completed: { text: 'Завершена',    color: '#7c6bd8' },
-  no_show:   { text: 'Неявка',       color: '#f87171' },
+  pending:   { text: 'Ждёт бармена' },
+  confirmed: { text: 'Подтверждена' },
+  seated:    { text: 'За столом' },
+  cancelled: { text: 'Отменена' },
+  completed: { text: 'Завершена' },
+  no_show:   { text: 'Неявка' },
 };
 
 function todayIso() { return new Date().toISOString().split('T')[0]; }
@@ -212,7 +215,7 @@ function TransferModal({ reservation: r, onSaved, onClose, onConflict }) {
         </div>
         <form className="adm-modal__form" onSubmit={handleSave}>
           <div className="adm-modal__res-info">
-            <strong>{r.guestName}</strong> · {r.guestPhone || '—'} · {r.guestsCount} гостей
+            <strong>{r.guestName}</strong> · {r.guestTelegram||r.guestPhone||'—'} · {r.guestsCount} гостей
           </div>
           <div className="adm-form-row">
             <div className="adm-form-field">
@@ -261,26 +264,67 @@ function TabReservations({ adminId }) {
   const [transferRes,  setTransferRes]  = useState(null);
   const [confirm,      setConfirm]      = useState(null);
 
-  const [reservations, setReservations] = useState([]);
+  const [editBooking,setEditBooking]=useState(null);
+  const [query,setQuery]=useState('');
+  const [snapshot, setSnapshot] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const key = JSON.stringify([filterSource, filterStatus, filterDate]);
+  const current = snapshot?.key === key ? snapshot : null;
+  const reservations = (current?.rows ?? []).filter(r=>[r.guestName,r.guestPhone,r.guestTelegram,r.tableId,r.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
 
   useEffect(() => {
     const filters = {};
     if (filterSource) filters.source = filterSource;
     if (filterStatus) filters.status = filterStatus;
     if (filterDate)   filters.date   = filterDate;
-    let alive = true;
-    BookingService.getReservations(filters)
-      .then(list => { if (alive) setReservations(list.sort((a, b) => (a.date + a.timeFrom) < (b.date + b.timeFrom) ? 1 : -1)); })
-      .catch(() => { if (alive) setReservations([]); });
-    return () => { alive = false; };
-  }, [filterSource, filterStatus, filterDate, tick]);
+    let alive = true, request, timer;
+    async function refresh() {
+      if (request || document.hidden) return;
+      clearTimeout(timer);
+      request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 12000);
+      setLoading(true);
+      try {
+        const rows = await BookingService.getReservations(filters, request.signal);
+        if (!alive) return;
+        rows.sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending') || reservationInstant(b.date,b.timeFrom)-reservationInstant(a.date,a.timeFrom));
+        setSnapshot({ key, rows, time: new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Samara' }) });
+        setFailed(false);
+      } catch (error) {
+        if (!alive) return;
+        if ([401, 403].includes(error.status)) setSnapshot(null);
+        setFailed(true);
+      } finally {
+        clearTimeout(timeout);
+        request = null;
+        if (alive) {
+          setLoading(false);
+          timer = setTimeout(refresh, 15000);
+        }
+      }
+    }
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      request?.abort();
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [filterSource, filterStatus, filterDate, tick, key]);
 
   async function handleStatus(id, newStatus) {
     try {
-      await BookingService.updateReservationStatus(id, newStatus, reservations.find(r => r.id === id)?.status);
-      setTick(n => n + 1);
+      const currentRow=reservations.find(r=>r.id===id);
+      await BookingService.updateReservationStatus(id,newStatus,currentRow?.status);
+      if(id.startsWith('w_') && ['confirmed','cancelled'].includes(newStatus))toast.success('Статус изменён. Свяжитесь с гостем: '+(currentRow.guestTelegram||currentRow.guestPhone));
     } catch (e) {
       toast.error(e.message);
+    } finally {
+      setTick(n => n + 1);
     }
   }
 
@@ -296,6 +340,7 @@ function TabReservations({ adminId }) {
   return (
     <div className="adm-tab">
       <div className="adm-filters">
+        <input type="search" className="adm-input" aria-label="Поиск брони" placeholder="Гость, телефон, стол" value={query} onChange={e=>setQuery(e.target.value)}/>
         <select className="adm-select" value={filterSource} onChange={e => setFilterSource(e.target.value)}>
           <option value="">Все каналы</option>
           <option value="web">Сайт</option>
@@ -317,44 +362,63 @@ function TabReservations({ adminId }) {
         <button className="adm-btn adm-btn--primary" onClick={() => setShowNew(true)}>+ Добавить (звонок)</button>
       </div>
 
-      {reservations.length === 0 ? (
+      <div className="adm-sync">
+        <span>{current ? 'Обновлено ' + current.time + ' · Самара' : 'Бронирования'}<span className="sync-period"> · каждые 15 с</span></span>
+        <button type="button" disabled={loading} onClick={() => setTick(n => n + 1)}>
+          {loading ? 'Обновление…' : 'Обновить'}
+        </button>
+      </div>
+      {failed && <p className="adm-stale" role="alert">
+        {current ? 'Не удалось обновить список. Данные могут быть устаревшими.' : 'Не удалось загрузить брони. Проверьте соединение и повторите попытку.'}
+      </p>}
+      {current && <dl className="adm-counts" aria-label="Сводка по выбранным фильтрам">
+        {[[null,'Всего броней'], ['pending','Ждут ответа'], ['confirmed','Подтверждены'], ['seated','За столом']].map(([status, label]) =>
+          <div key={label}><dt>{label}</dt><dd>{status ? reservations.filter(r => r.status === status).length : reservations.length}</dd></div>
+        )}
+      </dl>}
+      {!current ? (loading && <div className="adm-empty" role="status">Загружаем брони…</div>) : reservations.length === 0 ? (
         <div className="adm-empty">Нет броней по выбранным фильтрам</div>
       ) : (
         <div className="adm-table-wrap">
-          <table className="adm-table">
+          <table className="adm-table adm-res-list">
             <thead>
               <tr>
                 <th>Дата</th><th>Время</th><th>Стол</th><th>Гость</th>
-                <th>Телефон</th><th>Гостей</th><th>Канал</th><th>Статус</th><th>Действия</th>
+                <th>Связь</th><th>Гостей</th><th>Канал</th><th>Статус</th><th>Действия</th>
               </tr>
             </thead>
             <tbody>
               {reservations.map(r => {
-                const src = SOURCE_LABELS[r.source] || { text: r.source, color: '#888' };
-                const st  = STATUS_LABELS[r.status] || { text: r.status, color: '#888' };
+                const src = SOURCE_LABELS[r.source] || { text: r.source };
+                const st  = STATUS_LABELS[r.status] || { text: r.status };
                 const isActive = ['confirmed', 'pending', 'seated'].includes(r.status);
                 return (
-                  <tr key={r.id} className={r.status === 'cancelled' ? 'adm-table__row--muted' : ''}>
-                    <td>{formatDate(r.date)}</td>
-                    <td className="adm-table__time">{r.timeFrom}–{r.timeTo}</td>
-                    <td><span className="adm-table__table-id">{r.tableId}</span></td>
-                    <td className="adm-table__name">{r.guestName}</td>
-                    <td className="adm-table__phone">{r.guestPhone || '—'}</td>
+                  <tr key={r.id} data-state={r.status} className={r.status === 'cancelled' ? 'adm-table__row--muted' : ''}>
+                    <td>{formatDate(visitDate(r.date,r.timeFrom))}</td>
+                    <td className="adm-table__time">{r.timeFrom}{r.tableId?'–'+r.timeTo:''}</td>
+                    <td><span className="adm-table__table-id">{r.tableId||'Не назначен'}</span></td>
+                    <td className="adm-table__name">{r.guestName}{r.note&&<small style={{display:"block",whiteSpace:"normal"}}>{r.note}</small>}</td>
+                    <td className="adm-table__phone">
+                      {r.guestTelegram ? <a href={'https://t.me/'+r.guestTelegram.slice(1)} target="_blank" rel="noreferrer">{r.guestTelegram}</a> :
+                       r.guestPhone ? <a href={'tel:'+r.guestPhone}>{r.guestPhone}</a> : '—'}
+                      {r.id.startsWith('w_')&&<small style={{display:'block'}}>№ {r.id.slice(-6).toUpperCase()} · Ответить лично</small>}
+                    </td>
                     <td style={{ textAlign: 'center' }}>{r.guestsCount}</td>
                     <td>
-                      <span className="adm-badge" style={{ color: src.color, background: src.color + '18', borderColor: src.color + '44' }}>{src.text}</span>
+                      <span className="adm-badge" data-source={r.source}>{src.text}</span>
                     </td>
                     <td>
-                      <span className="adm-badge" style={{ color: st.color, background: st.color + '18', borderColor: st.color + '44' }}>{st.text}</span>
+                      <span className="adm-badge" data-status={r.status}>{st.text}</span>
                     </td>
                     <td>
                       <div className="adm-actions">
+                        {isActive && <button className="adm-act-btn adm-act-btn--move" title="Изменить" onClick={()=>setEditBooking(r)}>✎</button>}
                         {r.status === 'pending' && (
                           <button className="adm-act-btn adm-act-btn--ok" onClick={() => handleStatus(r.id, 'confirmed')} title="Подтвердить">✓</button>
                         )}
                         {isActive && (
                           <>
-                            <button className="adm-act-btn adm-act-btn--move" onClick={() => setTransferRes(r)} disabled={r.status === 'seated'} title={r.status === 'seated' ? 'Перенос после посадки пока недоступен' : 'Перенести'} aria-label={r.status === 'seated' ? 'Перенос после посадки пока недоступен' : 'Перенести'}>⇄</button>
+                            <button className="adm-act-btn adm-act-btn--move" onClick={() => setTransferRes(r)} disabled={r.status === 'seated'} title={r.status === 'seated' ? 'Перенос после посадки пока недоступен' : (r.tableId?'Перенести':'Назначить стол')} aria-label={r.status === 'seated' ? 'Перенос после посадки пока недоступен' : (r.tableId?'Перенести':'Назначить стол')}>⇄</button>
                             <button className="adm-act-btn adm-act-btn--del" onClick={() => handleCancelClick(r.id)} title="Отменить">✕</button>
                           </>
                         )}
@@ -363,8 +427,8 @@ function TabReservations({ adminId }) {
                         )}
                         {(r.status === 'confirmed' || r.status === 'seated') && (
                           <>
-                            <button className="adm-act-btn adm-act-btn--done" onClick={() => handleStatus(r.id, 'completed')} title="Гости ушли — завершить (начислит баллы)">●</button>
-                            <button className="adm-act-btn adm-act-btn--no" onClick={() => handleStatus(r.id, 'no_show')} title="Не пришли">✗</button>
+                            <button className="adm-act-btn adm-act-btn--done" onClick={() => handleStatus(r.id, 'completed')} title="Завершить">●</button>
+                            <button className="adm-act-btn adm-act-btn--no" onClick={() => handleStatus(r.id, 'no_show')} title="Неявка">✗</button>
                           </>
                         )}
                       </div>
@@ -377,6 +441,7 @@ function TabReservations({ adminId }) {
         </div>
       )}
 
+      {editBooking && <EditRecord booking={editBooking} close={()=>setEditBooking(null)} saved={()=>setTick(n=>n+1)}/>}
       {showNew && (
         <ManualBookingModal adminId={adminId} onSaved={() => { setShowNew(false); setTick(n => n + 1); }} onClose={() => setShowNew(false)} />
       )}
@@ -465,7 +530,7 @@ function CocktailModal({ initial, onSave, onClose }) {
               <input className="adm-form-input" type="text" value={imageUrl} onChange={e => setImageUrl(e.target.value)} placeholder="https://... (необязательно)" />
             </div>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(242,237,228,0.6)', cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(198,191,181,0.6)', cursor: 'pointer' }}>
             <input type="checkbox" checked={active} onChange={e => setActive(e.target.checked)} />
             Показывать на сайте
           </label>
@@ -825,7 +890,7 @@ function EventModal({ initial, onSave, onClose }) {
             </p>
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(242,237,228,0.6)', cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(198,191,181,0.6)', cursor: 'pointer' }}>
             <input type="checkbox" disabled={locked} checked={active} onChange={e => setActive(e.target.checked)} />
             Показывать на сайте
           </label>
@@ -934,7 +999,7 @@ function TabEvents() {
         <div className="adm-empty">Событий пока нет</div>
       ) : (
         <div className="adm-table-wrap">
-          <table className="adm-table">
+          <table className="adm-table studio-records studio-events">
             <thead>
               <tr>
                 <th>Дата</th><th>Время</th><th>Название</th><th>Показ</th><th></th>
@@ -988,171 +1053,6 @@ function TabEvents() {
 }
 
 // ─── Tab: ОТЗЫВЫ ──────────────────────────────────────────────────
-function ReviewModal({ initial, onSave, onClose }) {
-  const [author, setAuthor] = useState(initial?.author || '');
-  const [rating, setRating] = useState(initial?.rating || 5);
-  const [text,   setText]   = useState(initial?.text || '');
-  const [date,   setDate]   = useState(initial?.date || todayIso());
-  const [active, setActive] = useState(initial?.active !== false);
-  const [err,    setErr]    = useState('');
-  const [saving, setSaving] = useState(false);
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setErr('');
-    setSaving(true);
-    try {
-      await onSave({ author, rating: parseInt(rating), text, date, active });
-    } catch (ex) {
-      setErr(ex.message);
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="adm-modal-overlay" onClick={onClose}>
-      <div className="adm-modal" onClick={e => e.stopPropagation()}>
-        <div className="adm-modal__head">
-          <span className="adm-modal__title">{initial ? 'Редактировать отзыв' : 'Новый отзыв'}</span>
-          <button className="adm-modal__close" onClick={onClose}>✕</button>
-        </div>
-        <form className="adm-modal__form" onSubmit={handleSubmit}>
-          <div className="adm-form-row">
-            <div className="adm-form-field">
-              <label className="adm-form-lbl">АВТОР *</label>
-              <input className="adm-form-input" type="text" required value={author} onChange={e => setAuthor(e.target.value)} placeholder="Екатерина Х." />
-            </div>
-            <div className="adm-form-field">
-              <label className="adm-form-lbl">ОЦЕНКА</label>
-              <select className="adm-form-input" value={rating} onChange={e => setRating(e.target.value)}>
-                {[5, 4, 3, 2, 1].map(n => <option key={n} value={n}>{n} {'★'.repeat(n)}</option>)}
-              </select>
-            </div>
-          </div>
-          <div className="adm-form-field">
-            <label className="adm-form-lbl">ДАТА ОТЗЫВА</label>
-            <input className="adm-form-input" type="date" value={date} onChange={e => setDate(e.target.value)} />
-          </div>
-          <div className="adm-form-field">
-            <label className="adm-form-lbl">ТЕКСТ ОТЗЫВА</label>
-            <textarea className="adm-form-input adm-form-textarea" rows={4} value={text} onChange={e => setText(e.target.value)} placeholder="Скопируйте текст отзыва (например, с Яндекс.Карт)..." />
-          </div>
-          {rating < 4 && (
-            <div className="adm-error" style={{ background: 'rgba(212,168,67,0.08)', borderColor: 'rgba(212,168,67,0.25)', color: '#D4A843' }}>
-              Отзывы с оценкой ниже 4★ никогда не показываются на сайте — это просто заметка для внутреннего учёта.
-            </div>
-          )}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(242,237,228,0.6)', cursor: 'pointer' }}>
-            <input type="checkbox" checked={active} onChange={e => setActive(e.target.checked)} />
-            Показывать на сайте (если оценка ≥ 4★)
-          </label>
-          {err && <div className="adm-error">{err}</div>}
-          <button className="adm-btn adm-btn--primary" type="submit" disabled={saving}>
-            {saving ? 'Сохраняем…' : 'Сохранить'}
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function TabReviews() {
-  const [tick,      setTick]      = useState(0);
-  const [reviews,   setReviews]   = useState([]);
-  const [showModal, setShowModal] = useState(false);
-  const [editing,   setEditing]   = useState(null);
-  const [confirm,   setConfirm]   = useState(null);
-
-  useEffect(() => {
-    ReviewsService.getAllAdmin().then(setReviews).catch(() => {});
-  }, [tick]);
-
-  async function handleSave(data) {
-    if (editing) await ReviewsService.update(editing.id, data);
-    else await ReviewsService.create(data);
-    setShowModal(false);
-    setEditing(null);
-    setTick(n => n + 1);
-  }
-
-  function handleDelete(rv) {
-    setConfirm({
-      title: 'Удалить отзыв',
-      message: `Удалить отзыв «${rv.author}» без возможности восстановления?`,
-      confirmLabel: 'Удалить',
-      onConfirm: async () => {
-        await ReviewsService.remove(rv.id);
-        setConfirm(null);
-        setTick(n => n + 1);
-      },
-    });
-  }
-
-  return (
-    <div className="adm-tab">
-      <p className="adm-tab__desc">
-        Публично показываются только отзывы с оценкой от 4★ и включённым показом. Отзывы 1-3★ можно сохранить для внутреннего учёта — на сайт они не попадут.
-      </p>
-      <div className="adm-filters">
-        <div style={{ flex: 1 }} />
-        <button className="adm-btn adm-btn--primary" onClick={() => { setEditing(null); setShowModal(true); }}>
-          + Добавить отзыв
-        </button>
-      </div>
-
-      {reviews.length === 0 ? (
-        <div className="adm-empty">Отзывов пока нет</div>
-      ) : (
-        <div className="adm-table-wrap">
-          <table className="adm-table">
-            <thead>
-              <tr>
-                <th>Дата</th><th>Автор</th><th>Оценка</th><th>Публично</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {reviews.map(rv => {
-                const isPublic = rv.active && rv.rating >= 4;
-                return (
-                  <tr key={rv.id} className={!isPublic ? 'adm-table__row--muted' : ''}>
-                    <td>{formatDate(rv.date)}</td>
-                    <td className="adm-table__name">{rv.author}</td>
-                    <td style={{ color: '#D4A843' }}>{'★'.repeat(rv.rating)}{'☆'.repeat(5 - rv.rating)}</td>
-                    <td>{isPublic ? '✓ На сайте' : '— Скрыт'}</td>
-                    <td>
-                      <div className="adm-actions">
-                        <button className="adm-act-btn adm-act-btn--ok" onClick={() => { setEditing(rv); setShowModal(true); }} title="Редактировать">✎</button>
-                        <button className="adm-act-btn adm-act-btn--del" onClick={() => handleDelete(rv)} title="Удалить">✕</button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {showModal && (
-        <ReviewModal
-          initial={editing}
-          onSave={handleSave}
-          onClose={() => { setShowModal(false); setEditing(null); }}
-        />
-      )}
-      {confirm && (
-        <ConfirmModal
-          title={confirm.title}
-          message={confirm.message}
-          confirmLabel={confirm.confirmLabel}
-          onConfirm={confirm.onConfirm}
-          onClose={() => setConfirm(null)}
-        />
-      )}
-    </div>
-  );
-}
-
 // ─── Tab: ИЗДАНИЯ ──────────────────────────────────────────────────────
 // Упоминания в изданиях для блока в «Легенде». Цитаты вносятся ТОЛЬКО дословно из
 // реальных публикаций со ссылкой на источник — придумывать текст «от лица
@@ -1215,10 +1115,10 @@ function PressModal({ initial, onSave, onClose }) {
             <input className="adm-form-input" type="url" required value={sourceUrl}
                    onChange={e => setSourceUrl(e.target.value)} placeholder="https://…" />
           </div>
-          <div className="adm-error" style={{ background: 'rgba(212,168,67,0.08)', borderColor: 'rgba(212,168,67,0.25)', color: '#D4A843' }}>
+          <div className="adm-error" style={{ background: 'rgba(var(--gold-rgb),0.08)', borderColor: 'rgba(var(--gold-rgb),0.25)', color: 'var(--gold-hover)' }}>
             Только реальные цитаты из вышедших публикаций. Ссылка обязательна — по ней гость проверит источник.
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(242,237,228,0.6)', cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(198,191,181,0.6)', cursor: 'pointer' }}>
             <input type="checkbox" checked={active} onChange={e => setActive(e.target.checked)} />
             Показывать на сайте
           </label>
@@ -1291,7 +1191,7 @@ function TabPress() {
                 <tr key={m.id} className={!m.active ? 'adm-table__row--muted' : ''}>
                   <td>{formatDate(m.publishedAt)}</td>
                   <td className="adm-table__name">
-                    <a href={m.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#D4A843' }}>{m.sourceName}</a>
+                    <a href={m.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--gold-hover)' }}>{m.sourceName}</a>
                   </td>
                   <td style={{ maxWidth: 380, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.excerpt}</td>
                   <td>{m.active ? '✓ На сайте' : '— Скрыт'}</td>
@@ -1329,124 +1229,24 @@ function TabPress() {
 }
 
 // ─── Tab: КОМАНДА ─────────────────────────────────────────────────
-function TeamModal({ initial, onSave, onClose }) {
-  const [name,        setName]        = useState(initial?.name || '');
-  const [role,        setRole]        = useState(initial?.role || '');
-  const [spec,        setSpec]        = useState(initial?.spec || '');
-  const [bio,         setBio]         = useState(initial?.bio || '');
-  const [quote,       setQuote]       = useState(initial?.quote || '');
-  const [quoteSource, setQuoteSource] = useState(initial?.quoteSource || '');
-  const [photoUrl,    setPhotoUrl]    = useState(initial?.photoUrl || '');
-  const [photoWorkUrl, setPhotoWorkUrl] = useState(initial?.photoWorkUrl || '');
-  const [photoFunUrl,  setPhotoFunUrl]  = useState(initial?.photoFunUrl || '');
-  const [active,      setActive]      = useState(initial?.active !== false);
-  const [err,         setErr]         = useState('');
-  const [saving,      setSaving]      = useState(false);
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setErr('');
-    setSaving(true);
-    try {
-      await onSave({ name, role, spec, bio, quote, quoteSource, photoUrl, photoWorkUrl, photoFunUrl, active });
-    } catch (ex) {
-      setErr(ex.message);
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="adm-modal-overlay" onClick={onClose}>
-      <div className="adm-modal" onClick={e => e.stopPropagation()}>
-        <div className="adm-modal__head">
-          <span className="adm-modal__title">{initial ? 'Редактировать участника' : 'Новый участник команды'}</span>
-          <button className="adm-modal__close" onClick={onClose}>✕</button>
-        </div>
-        <form className="adm-modal__form" onSubmit={handleSubmit}>
-          <div className="adm-form-row">
-            <div className="adm-form-field">
-              <label className="adm-form-lbl">ИМЯ *</label>
-              <input className="adm-form-input" type="text" required value={name} onChange={e => setName(e.target.value)} placeholder="Шамусар" />
-            </div>
-            <div className="adm-form-field">
-              <label className="adm-form-lbl">РОЛЬ</label>
-              <input className="adm-form-input" type="text" value={role} onChange={e => setRole(e.target.value)} placeholder="Старший бартендер" />
-            </div>
-          </div>
-          <div className="adm-form-field">
-            <label className="adm-form-lbl">КОРОТКОЕ ОПИСАНИЕ</label>
-            <input className="adm-form-input" type="text" value={spec} onChange={e => setSpec(e.target.value)} placeholder="Более 20 лет за стойкой" />
-          </div>
-          <div className="adm-form-field">
-            <label className="adm-form-lbl">БИОГРАФИЯ (показывается на сайте, можно пусто)</label>
-            <textarea className="adm-form-input adm-form-textarea" rows={3} value={bio} onChange={e => setBio(e.target.value)} placeholder="Как попал в профессию, чем известен…" />
-          </div>
-          <div className="adm-form-field">
-            <label className="adm-form-lbl">ЦИТАТА ИЗ КНИГИ (о баре/алкоголе)</label>
-            <textarea className="adm-form-input adm-form-textarea" rows={2} value={quote} onChange={e => setQuote(e.target.value)} placeholder="Пейте быстро, пока коктейль смеётся над вами!" />
-          </div>
-          <div className="adm-form-field">
-            <label className="adm-form-lbl">ИСТОЧНИК ЦИТАТЫ (автор, книга)</label>
-            <input className="adm-form-input" type="text" value={quoteSource} onChange={e => setQuoteSource(e.target.value)} placeholder="Гарри Крэддок, «The Savoy Cocktail Book»" />
-          </div>
-          <div className="adm-form-field">
-            <label className="adm-form-lbl">ПАРАДНОЕ ФОТО (центр секции + аватарка)</label>
-            <input className="adm-form-input" type="text" value={photoUrl} onChange={e => setPhotoUrl(e.target.value)} placeholder="/uploads/team/имя.jpg" />
-          </div>
-          {/* Секция «Бармены» v3 (2026-08-27): три кадра на человека. Пустые
-              слоты сайт показывает заглушкой — заполняются по мере съёмки. */}
-          <div className="adm-form-row">
-            <div className="adm-form-field">
-              <label className="adm-form-lbl">ФОТО «В РАБОТЕ» (слева)</label>
-              <input className="adm-form-input" type="text" value={photoWorkUrl} onChange={e => setPhotoWorkUrl(e.target.value)} placeholder="/uploads/team/имя-work.jpg" />
-            </div>
-            <div className="adm-form-field">
-              <label className="adm-form-lbl">ФОТО «В НАСТРОЕНИИ» (справа)</label>
-              <input className="adm-form-input" type="text" value={photoFunUrl} onChange={e => setPhotoFunUrl(e.target.value)} placeholder="/uploads/team/имя-fun.jpg" />
-            </div>
-          </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'rgba(242,237,228,0.6)', cursor: 'pointer' }}>
-            <input type="checkbox" checked={active} onChange={e => setActive(e.target.checked)} />
-            Показывать на сайте
-          </label>
-          {err && <div className="adm-error">{err}</div>}
-          <button className="adm-btn adm-btn--primary" type="submit" disabled={saving}>
-            {saving ? 'Сохраняем…' : 'Сохранить'}
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function TabTeam() {
+function TabTeam({showApplications,guard}) {
   const { toast } = useFeedback();
   const moveRequest = useRef(0);
   const [tick,        setTick]        = useState(0);
   const [members,     setMembers]     = useState([]);
   const [applications, setApplications] = useState([]);
-  const [showModal,   setShowModal]   = useState(false);
-  const [editing,     setEditing]     = useState(null);
   const [confirm,      setConfirm]     = useState(null);
 
   useEffect(() => {
     const request = ++moveRequest.current;
     TeamService.getAllAdmin().then(list => {
       if (request === moveRequest.current) setMembers(list);
-    }).catch(() => {});
-    ApplicationsService.getAllAdmin().then(setApplications).catch(() => {});
+    }).catch(e=>toast.error(e.message));
+    if(showApplications) ApplicationsService.getAllAdmin().then(setApplications).catch(() => {});
     return () => {
       if (request === moveRequest.current) moveRequest.current++;
     };
   }, [tick]);
-
-  async function handleSave(data) {
-    if (editing) await TeamService.update(editing.id, data);
-    else await TeamService.create(data);
-    setShowModal(false);
-    setEditing(null);
-    setTick(n => n + 1);
-  }
 
   async function handleMove(id, direction) {
     const request = ++moveRequest.current;
@@ -1465,19 +1265,6 @@ function TabTeam() {
         }
       }
     }
-  }
-
-  function handleDelete(m) {
-    setConfirm({
-      title: 'Удалить участника',
-      message: `Удалить «${m.name}» из команды без возможности восстановления?`,
-      confirmLabel: 'Удалить',
-      onConfirm: async () => {
-        await TeamService.remove(m.id);
-        setConfirm(null);
-        setTick(n => n + 1);
-      },
-    });
   }
 
   async function handleMarkReviewed(id) {
@@ -1500,51 +1287,8 @@ function TabTeam() {
 
   return (
     <div className="adm-tab">
-      <p className="adm-tab__desc">
-        Состав команды на главной странице (карусель) — порядок можно менять стрелками.
-      </p>
-      <div className="adm-filters">
-        <div style={{ flex: 1 }} />
-        <button className="adm-btn adm-btn--primary" onClick={() => { setEditing(null); setShowModal(true); }}>
-          + Добавить участника
-        </button>
-      </div>
-
-      {members.length === 0 ? (
-        <div className="adm-empty">Команда пока пуста</div>
-      ) : (
-        <div className="adm-table-wrap">
-          <table className="adm-table">
-            <thead>
-              <tr>
-                <th>Порядок</th><th>Имя</th><th>Роль</th><th>Показ</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((m, i) => (
-                <tr key={m.id} className={!m.active ? 'adm-table__row--muted' : ''}>
-                  <td>
-                    <div className="adm-actions">
-                      <button className="adm-act-btn adm-act-btn--move" style={{ opacity: i === 0 ? 0.3 : 1 }} disabled={i === 0} onClick={() => handleMove(m.id, 'up')} title="Выше">↑</button>
-                      <button className="adm-act-btn adm-act-btn--move" style={{ opacity: i === members.length - 1 ? 0.3 : 1 }} disabled={i === members.length - 1} onClick={() => handleMove(m.id, 'down')} title="Ниже">↓</button>
-                    </div>
-                  </td>
-                  <td className="adm-table__name">{m.name}</td>
-                  <td>{m.role || '—'}</td>
-                  <td>{m.active ? '✓ На сайте' : '— Скрыт'}</td>
-                  <td>
-                    <div className="adm-actions">
-                      <button className="adm-act-btn adm-act-btn--ok" onClick={() => { setEditing(m); setShowModal(true); }} title="Редактировать">✎</button>
-                      <button className="adm-act-btn adm-act-btn--del" onClick={() => handleDelete(m)} title="Удалить">✕</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
+      <TeamBoard guard={guard} members={members} setMembers={setMembers} onMove={handleMove}/>
+      {showApplications && <>
       <p className="adm-tab__desc" style={{ marginTop: 32 }}>
         Заявки «Стать барменом» — сохраняются здесь и дублируются в Telegram администраторам.
       </p>
@@ -1579,15 +1323,8 @@ function TabTeam() {
             </tbody>
           </table>
         </div>
-      )}
+      )}</>}
 
-      {showModal && (
-        <TeamModal
-          initial={editing}
-          onSave={handleSave}
-          onClose={() => { setShowModal(false); setEditing(null); }}
-        />
-      )}
       {confirm && (
         <ConfirmModal
           title={confirm.title}
@@ -1653,16 +1390,16 @@ function GuestHistoryModal({ guest, onClose }) {
                 </thead>
                 <tbody>
                   {items.map(r => {
-                    const st = STATUS_LABELS[r.status] || { text: r.status, color: '#888' };
-                    const src = SOURCE_LABELS[r.source] || { text: r.source, color: '#888' };
+                    const st = STATUS_LABELS[r.status] || { text: r.status };
+                    const src = SOURCE_LABELS[r.source] || { text: r.source };
                     return (
                       <tr key={r.id}>
                         <td className="adm-table__time">{fmtRegDate(r.date)}</td>
                         <td className="adm-table__time">{r.timeFrom}</td>
-                        <td className="adm-table__table-id">{r.tableId}</td>
+                        <td className="adm-table__table-id">{r.tableId||'Не назначен'}</td>
                         <td>{r.guestsCount}</td>
-                        <td><span className="adm-badge" style={{ color: src.color, background: src.color + '18', borderColor: src.color + '44' }}>{src.text}</span></td>
-                        <td><span className="adm-badge" style={{ color: st.color, background: st.color + '18', borderColor: st.color + '44' }}>{st.text}</span></td>
+                        <td><span className="adm-badge" data-source={r.source}>{src.text}</span></td>
+                        <td><span className="adm-badge" data-status={r.status}>{st.text}</span></td>
                       </tr>
                     );
                   })}
@@ -1682,6 +1419,7 @@ function TabGuests() {
   const [loaded,     setLoaded]     = useState(false);
   const [search,     setSearch]     = useState('');
   const [sort,       setSort]       = useState('level'); // level | name | date
+  const [editingGuest,setEditingGuest]=useState(null);
   const [historyFor, setHistoryFor] = useState(null);
   const [savingId,   setSavingId]   = useState(null);
   const [roleSavingId, setRoleSavingId] = useState(null);
@@ -1693,26 +1431,18 @@ function TabGuests() {
   function load() {
     GuestsService.list()
       .then(({ guests, canManageRoles }) => { setGuests(guests); setCanManageRoles(canManageRoles); setLoaded(true); })
-      .catch(() => { setGuests([]); setLoaded(true); });
+      .catch(e => { toast.error(e.message); setLoaded(true); });
   }
   useEffect(load, []);
 
   async function handleRoleChange(g, role) {
     if (role === g.role) return;
-    const grant = role === 'admin';
-    const okc = await confirm({
-      title: grant ? 'Выдать доступ администратора?' : 'Убрать из администраторов?',
-      message: grant
-        ? `«${g.name || 'без имени'}» получит полный доступ к админке: меню, гости и их данные, события, рассылка подписчикам бота.`
-        : `«${g.name || 'без имени'}» станет обычным гостем и потеряет доступ к админке.`,
-      confirmLabel: grant ? 'Выдать доступ' : 'Убрать',
-      danger: !grant,
-    });
+    const okc=await confirm({title:'Изменить права?',message:(g.name||'Гость')+' · '+roles[g.role]+' → '+roles[role],confirmLabel:'Применить',danger:role==='admin'});
     if (!okc) return;
     setRoleSavingId(g.id);
     try {
       await GuestsService.setRole(g.id, role);
-      toast.success(grant ? 'Доступ администратора выдан' : 'Доступ администратора снят');
+      toast.success('Роль обновлена');
       load();
     } catch (e) {
       toast.error(e.message);
@@ -1756,7 +1486,7 @@ function TabGuests() {
       <p className="adm-tab__desc">
         Все зарегистрированные гости — с сайта и из Telegram. Уровень растёт сам с каждой подтверждённой бронью; чтобы поднять вручную — выберите уровень в списке, «авто» вернёт автоматический расчёт.
       </p>
-      <div className="adm-filters">
+      <div className="adm-filters studio-guest-filters">
         <input
           className="adm-select"
           style={{ width: 250 }}
@@ -1780,7 +1510,7 @@ function TabGuests() {
         <div className="adm-empty">{q ? 'Никого не нашли — проверьте запрос' : 'Гостей пока нет'}</div>
       ) : (
         <div className="adm-table-wrap">
-          <table className="adm-table">
+          <table className="adm-table studio-records studio-guests">
             <thead>
               <tr><th>Гость</th><th>Телефон</th><th>Telegram</th><th>Уровень</th><th>Брони</th><th>Регистрация</th><th>Роль</th><th>История</th></tr>
             </thead>
@@ -1790,7 +1520,7 @@ function TabGuests() {
                   <td className="adm-table__name">
                     {g.name || 'Без имени'}
                     {g.role === 'admin' && (
-                      <span className="adm-badge" style={{ marginLeft: 8, color: '#D4A843', background: '#D4A84318', borderColor: '#D4A84344' }}>админ</span>
+                      <span className="adm-badge" style={{ marginLeft: 8, color: 'var(--gold-hover)', background: 'var(--accent-dim)', borderColor: 'var(--border)' }}>админ</span>
                     )}
                   </td>
                   <td className="adm-table__phone">{g.phone ? `+${g.phone}` : '—'}</td>
@@ -1800,7 +1530,7 @@ function TabGuests() {
                   <td>
                     <div className="adm-guest-level">
                       <span className="adm-badge adm-guest-level__badge" title={g.levelOverride ? 'Выставлен вручную' : 'Считается автоматически'}>
-                        {g.level.emoji} {g.level.num} · {g.level.label}{g.levelOverride ? ' ✎' : ''}
+                        {g.level.num} · {g.level.label}{g.levelOverride ? ' ✎' : ''}
                       </span>
                       <select
                         className="adm-select adm-select--sm"
@@ -1818,21 +1548,18 @@ function TabGuests() {
                   <td className="adm-table__time">{fmtRegDate(g.createdAt)}</td>
                   <td>
                     {g.isOwner ? (
-                      <span className="adm-badge adm-badge--owner" title="Владелец (задан в .env) — роль здесь не меняется">владелец</span>
+                      <span className="adm-badge adm-badge--owner" title="Владелец (закреплён за клубом) — роль здесь не меняется">владелец</span>
                     ) : g.id === myId ? (
                       <span className="adm-badge" title="Это вы">вы</span>
                     ) : canManageRoles ? (
-                      g.role === 'admin' ? (
-                        <button className="adm-role-btn adm-role-btn--demote" disabled={roleSavingId === g.id} onClick={() => handleRoleChange(g, 'guest')}>Убрать из админов</button>
-                      ) : (
-                        <button className="adm-role-btn adm-role-btn--promote" disabled={roleSavingId === g.id} onClick={() => handleRoleChange(g, 'admin')}>Сделать админом</button>
-                      )
-                    ) : (
-                      <span className="adm-badge">{g.role === 'admin' ? 'админ' : 'гость'}</span>
-                    )}
+                      <select className="adm-select" aria-label={'Роль '+g.name} value={g.role} disabled={roleSavingId===g.id} onChange={e=>handleRoleChange(g,e.target.value)}>
+                        {Object.entries(roles).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+                      </select>
+                    ) : <span>{roles[g.role]}</span>}
                   </td>
                   <td>
                     <div className="adm-actions">
+                      <button className="adm-act-btn adm-act-btn--move" title="Изменить имя" onClick={()=>setEditingGuest(g)}>✎</button>
                       <button className="adm-act-btn adm-act-btn--move" onClick={() => setHistoryFor(g)} title="История броней">🕐</button>
                     </div>
                   </td>
@@ -1843,6 +1570,7 @@ function TabGuests() {
         </div>
       )}
 
+      {editingGuest && <EditRecord guest={editingGuest} close={()=>setEditingGuest(null)} saved={load}/>}
       {historyFor && <GuestHistoryModal guest={historyFor} onClose={() => setHistoryFor(null)} />}
     </div>
   );
@@ -2057,7 +1785,11 @@ export default function AdminPage() {
     window.addEventListener('cpjc-auth-changed', syncAuth);
     return () => window.removeEventListener('cpjc-auth-changed', syncAuth);
   }, [navigate]);
-  const [tab,     setTab]     = useState('reservations');
+  const teamGuard=useRef(null);
+  const [selected,setTab]=useState('reservations');
+  const tabs=Object.hasOwn(access,user?.role)?access[user.role]:[];
+  const tab=tabs.includes(selected)?selected:tabs[0];
+  const [style,setStyle]=useState(()=>localStorage.getItem('club-layout')||'touch');
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
@@ -2065,24 +1797,28 @@ export default function AdminPage() {
     if (!u) { navigate('/auth?next=/admin', { replace: true }); return; }
     setUser(u);
     setChecked(true);
+    const refresh=()=>AuthService.refresh();
+    window.addEventListener('focus',refresh);
+    return ()=>window.removeEventListener('focus',refresh);
   }, []);
 
-  function handleLogout() {
+  async function handleLogout() {
+    if(teamGuard.current && !await teamGuard.current())return;
     AuthService.logout();
     navigate('/', { replace: true });
   }
 
   if (!checked) return null;
 
-  if (!user || user.role !== 'admin') {
+  if (!user || !tabs.length) {
     return (
-      <div className="adm-root">
+      <div className="adm-root" data-theme="A">
         <div className="adm-denied">
           <div className="adm-denied__icon">⊘</div>
           <div className="adm-denied__title">Нет доступа</div>
-          <div className="adm-denied__text">Эта страница доступна только администраторам заведения.</div>
+          <div className="adm-denied__text">Попросите владельца назначить вам роль сотрудника.</div>
           <Link to="/booking" className="adm-btn adm-btn--primary" style={{ textDecoration: 'none', marginTop: 16, display: 'inline-block' }}>
-            ← К плану зала
+            ← К бронированию
           </Link>
         </div>
       </div>
@@ -2090,37 +1826,33 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="adm-root">
-      <header className="adm-header">
-        <Link to="/booking" className="adm-header__logo">
-          <img src="/uploads/logo-icon.svg" alt="The Cat's Pajamas Club" style={{ height: 24, width: 'auto', display: 'block' }} />
-          <span className="adm-header__logo-text">CAT'S PAJAMAS</span>
-        </Link>
-        <div className="adm-header__divider" />
-        <span className="adm-header__title">КАБИНЕТ АДМИНИСТРАТОРА</span>
-        <div style={{ flex: 1 }} />
-        <Link to="/booking" className="adm-header__link">← К плану зала</Link>
-        <button className="adm-header__logout" onClick={handleLogout}>Выйти</button>
+    <div className="adm-root studio" data-theme="A" data-style={style}>
+      <header className="studio-top">
+        <Link to="/">CAT’S PAJAMAS</Link>
+        <span>{user.name} · {roles[user.role]}</span>
+        <select aria-label="Компоновка панели" value={style} onChange={e=>{setStyle(e.target.value);localStorage.setItem('club-layout',e.target.value)}}>
+          <option value="club">Клуб · боковое меню</option>
+          <option value="paper">Журнал · таблица</option>
+          <option value="touch">Пульт · карточки</option>
+        </select>
+        <Link to="/booking">Бронирование</Link>
+        <button onClick={handleLogout}>Выйти</button>
       </header>
-
-      <div className="adm-tabs">
-        {[['reservations','БРОНИ'],['tables','СТОЛЫ'],['menu','МЕНЮ'],['events','СОБЫТИЯ'],['reviews','ОТЗЫВЫ'],['press','ИЗДАНИЯ'],['team','КОМАНДА'],['guests','ГОСТИ']].map(([key, label]) => (
-          <button key={key}
-            className={`adm-tab-btn${tab === key ? ' adm-tab-btn--active' : ''}`}
-            onClick={() => setTab(key)}>
-            {label}
-          </button>
-        ))}
-      </div>
-
+      <nav className="studio-nav" aria-label="Управление клубом">
+        {tabs.map((key,i)=><button key={key} aria-label={titles[key].toUpperCase()} aria-pressed={key===tab} onClick={async()=>{if(key!==tab && (!teamGuard.current || await teamGuard.current()))setTab(key)}}><small aria-hidden="true">{String(i+1).padStart(2,'0')}</small>{titles[key]}</button>)}
+      </nav>
       <main className="adm-main">
+        <h1>{titles[tab]}</h1>
+        {tab==='guests' && <details className="studio-help"><summary>Кто за что отвечает</summary>
+          Хостес управляет бронями. Редактор ведёт афишу, команду и витрину. Администратор работает со всеми разделами. Только владелец меняет роли в столбце «Роль». Гостю панель недоступна.
+        </details>}
+        {tab==='gallery' && <Gallery/>}
         {tab === 'reservations' && <TabReservations adminId={user.id} />}
         {tab === 'tables'       && <TabTables />}
-        {tab === 'menu'         && <TabMenu />}
         {tab === 'events'       && <TabEvents />}
         {tab === 'reviews'      && <TabReviews />}
         {tab === 'press'        && <TabPress />}
-        {tab === 'team'         && <TabTeam />}
+        {tab === 'team'         && <TabTeam guard={teamGuard} showApplications={user.role==='admin'} />}
         {tab === 'guests'       && <TabGuests />}
       </main>
     </div>

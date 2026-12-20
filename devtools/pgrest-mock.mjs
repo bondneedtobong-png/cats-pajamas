@@ -12,7 +12,7 @@ const UNIQUE = {
     { name: 'reservations_pkey', cols: ['id'] },
     {
       name: 'reservations_no_double_book_idx', cols: ['table_id', 'date'],
-      where: r => ['pending', 'confirmed', 'seated'].includes(r.status),
+      where: r => r.table_id!=null && ['pending', 'confirmed', 'seated'].includes(r.status),
     },
   ],
   table_occupancy: [
@@ -20,6 +20,7 @@ const UNIQUE = {
     { name: 'table_occupancy_open_idx', cols: ['table_id'], where: r => r.freed_at == null },
   ],
   users: [
+    {name:'users_login_contact_key',cols:['login_contact'],where:r=>r.login_contact!=null},
     { name: 'users_pkey', cols: ['id'] },
     { name: 'users_telegram_id_key', cols: ['telegram_id'], where: r => r.telegram_id != null },
   ],
@@ -183,7 +184,7 @@ export function startPgrestMock(db, port = 54321, { reservationOccupancyTrigger 
         if (!transitions[oldRow.status]?.includes(next.status)) fail('Invalid reservation status transition');
       }
       const occupancies = db.t('table_occupancy');
-      if (next.status === 'seated') {
+      if (next.status === 'seated' && next.table_id!=null) {
         const occupancy = DEFAULTS.table_occupancy({
           id: 'occ_mock_' + next.id, table_id: next.table_id,
           source: 'reservation', reservation_id: next.id,

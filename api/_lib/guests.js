@@ -65,7 +65,7 @@ export async function setGuestLevel(userId, levelNum) {
  * инварианты: роль из белого списка, нельзя менять свою роль и роль владельца.
  */
 export async function setUserRole(actingUserId, targetUserId, role) {
-  if (!['admin', 'guest'].includes(role)) throw new Error('Недопустимая роль');
+  if (!['admin', 'guest', 'host', 'editor'].includes(role)) throw new Error('Недопустимая роль');
   if (actingUserId === targetUserId) throw new Error('Свою роль здесь менять нельзя');
   const { data: target } = await supabase.from('users')
     .select('id, telegram_id').eq('id', targetUserId).maybeSingle();
@@ -95,4 +95,11 @@ export async function getGuestContact(guestId) {
     telegramId: data.telegram_id || null,
     telegramUsername: data.telegram_username || null,
   };
+}
+
+export async function renameGuest(id,name) {
+  const {data,error}=await supabase.from('users').update({name}).eq('id',id).select('id').maybeSingle();
+  if(error)throw error;
+  if(!data)throw new Error('Гость не найден');
+  return {ok:true};
 }

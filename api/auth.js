@@ -1,3 +1,4 @@
+import {contactLogin} from './_lib/contactLogin.js';
 import { readBody, ok, badRequest, unauthorized, forbidden, serverError, applyCors } from './_lib/http.js';
 import { getUser } from './_lib/session.js';
 import { requestOtp, verifyOtp, updateProfile, createLoginToken, checkLoginToken, authViaTelegramWebApp, isDemoOtpEnabled } from './_lib/auth.js';
@@ -10,6 +11,10 @@ export default async function handler(req, res) {
     const action = body.action;
 
     switch (action) {
+      case 'send_contact_code':
+      case 'check_contact_code':
+        try { return ok(res,await contactLogin(body)); }
+        catch(error){if(error.contactError)return badRequest(res,error.message);throw error}
       case 'login_options': return ok(res, { demoOtpEnabled: isDemoOtpEnabled() });
       case 'request_otp': {
         const r = await requestOtp(body.phone);
@@ -21,7 +26,7 @@ export default async function handler(req, res) {
       }
       case 'start_telegram_login': {
         const username = (process.env.TELEGRAM_BOT_USERNAME || '').replace(/^@/, '');
-        if (!username) return serverError(res, new Error('TELEGRAM_BOT_USERNAME не настроен'));
+        if (!username) return badRequest(res, 'Telegram сейчас недоступен. Выберите телефон или почту.');
         const { token, expiresAt } = await createLoginToken();
         return ok(res, { token, expiresAt, deepLink: `https://t.me/${username}?start=login_${token}` });
       }

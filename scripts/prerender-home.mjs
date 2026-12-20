@@ -59,9 +59,7 @@ ${paras}
 <p style="margin:6px 0 0"><a style="color:#D4A843" href="https://yandex.com/maps/org/pizhama_kota/36093402806/">Пижама Кота на Яндекс.Картах</a></p>
 </section>
 <nav style="margin-top:20px">
-<a style="${S.link}" href="/menu/">Барная карта</a>
 <a style="${S.link}" href="/booking">Забронировать стол</a>
-<a style="${S.link}" href="/game/">${esc(tx.gameTitle)}</a>
 </nav>
 </div>`;
 

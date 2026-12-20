@@ -46,14 +46,28 @@ export default function Events({ tx, lang }) {
   const rList = useReveal(0);
 
   useEffect(() => {
-    let alive = true;
-    // Один запрос на всё активное: переключение вкладок мгновенное, без
-    // повторного похода в сеть (событий у бара десятки, не тысячи).
-    EventsService.getPublicAll()
-      .then(list => { if (alive) setEvents(list); })
-      .catch(() => { if (alive) setEvents([]); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    let alive=true, pending=false;
+    async function refresh(){
+      if(pending)return;
+      pending=true;
+      try{
+        const list=await EventsService.getPublicAll();
+        if(alive){
+          setEvents(list);
+          setOpenEv(prev=>prev?list.find(item=>item.id===prev.id)||null:null);
+        }
+      }catch{/* Keep the last successful response during a network outage. */}
+      finally{pending=false;if(alive)setLoading(false)}
+    }
+    function visibleRefresh(){
+      const box=document.getElementById('events')?.getBoundingClientRect();
+      if(!document.hidden&&box&&box.bottom>0&&box.top<innerHeight)refresh();
+    }
+    refresh();
+    const timer=setInterval(visibleRefresh,location.hostname==='127.0.0.1'?3000:30000);
+    window.addEventListener('focus',visibleRefresh);
+    return ()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',visibleRefresh)};
+
   }, []);
 
   const { upcoming, past } = useMemo(() => {
@@ -75,7 +89,6 @@ export default function Events({ tx, lang }) {
 
   return (
     <section id="events" className="events">
-      <div className="events__dots" />
       <div className="events__inner">
         <div className="events__tabs" role="tablist" aria-label={tx.eventsTitle}>
           {[['upcoming', tx.eventsTabUpcoming], ['past', tx.eventsTabPast]].map(([key, label]) => (

@@ -1,3 +1,4 @@
+import galleryHandler from './api/gallery.js';
 // VPS entry point for the API — wraps the same api/*.js handlers used on
 // Vercel (handler(req, res), CORS/body-parsing already done inside each file
 // via api/_lib/http.js) behind a persistent Express process instead of
@@ -32,10 +33,11 @@ app.use('/uploads/events', express.static(EVENT_UPLOADS_DIR, { maxAge: '365d', i
 
 // Загрузка фото событий шлётся как base64 → поднимаем лимит тела ТОЧЕЧНО для
 // /api/events (обычные роуты остаются на дефолтном ~100 КБ, меньше DoS-поверхность).
-app.use('/api/events', express.json({ limit: '12mb' }));
+app.use(['/api/events','/api/gallery'], express.json({ limit: '12mb' }));
 app.use(express.json());
 
 const routes = {
+  '/api/gallery': galleryHandler,
   '/api/auth': authHandler,
   '/api/reservations': reservationsHandler,
   '/api/tables': tablesHandler,

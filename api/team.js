@@ -4,6 +4,27 @@ import {
   getTeamMembers, createTeamMember, updateTeamMember, deleteTeamMember, moveTeamMember,
 } from './_lib/team.js';
 
+const photoFields = ['photoUrl','photoWorkUrl','photoFunUrl'];
+const managed = /^\/uploads\/events\/club-media\/team-[a-f0-9-]{36}-\d+-\d+\.webp$/;
+
+async function cleanup(old) {
+  if(!old)return;
+  const links = new Set(photoFields.map(key=>old[key]).filter(src=>managed.test(src)));
+  if(!links.size)return;
+  try {
+    const remaining=await getTeamMembers({activeOnly:false});
+    const {unlink}=await import('node:fs/promises');
+    const {join,basename}=await import('node:path');
+    const {EVENT_UPLOADS_DIR}=await import('./_lib/eventPhotos.js');
+    for(const src of links){
+      if(remaining.some(m=>photoFields.some(key=>m[key]===src)))continue;
+      await unlink(join(EVENT_UPLOADS_DIR,'club-media',basename(src))).catch(e=>{if(e.code!=='ENOENT')throw e});
+    }
+  } catch(error) {
+    console.error('[team] photo cleanup failed',error.message);
+  }
+}
+
 export default async function handler(req, res) {
   if (applyCors(req, res)) return;
   try {
@@ -13,7 +34,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const { admin } = req.query;
       if (admin) {
-        if (!user || user.role !== 'admin') return forbidden(res);
+        if (!user || !['admin','editor'].includes(user.role)) return forbidden(res);
         return ok(res, { members: await getTeamMembers({ activeOnly: false }) });
       }
       return ok(res, { members: await getTeamMembers({ activeOnly: true }) });
@@ -21,12 +42,19 @@ export default async function handler(req, res) {
 
     // ─── POST: admin CRUD ──────────────────────────────────────────────────
     if (req.method === 'POST') {
-      if (!user || user.role !== 'admin') return forbidden(res);
+      if (!user || !['admin','editor'].includes(user.role)) return forbidden(res);
       const body = await readBody(req);
       switch (body.action) {
         case 'create': return ok(res, { member: await createTeamMember(body.data || {}) });
-        case 'update': return ok(res, { member: await updateTeamMember(body.id, body.data || {}) });
-        case 'delete': await deleteTeamMember(body.id); return ok(res, {});
+        case 'update':
+        case 'delete': {
+          const deleting=body.action==='delete';
+          const changesPhotos=deleting || photoFields.some(k=>Object.hasOwn(body.data||{},k));
+          const old=changesPhotos && (await getTeamMembers({activeOnly:false})).find(m=>m.id===body.id);
+          const result=deleting ? await deleteTeamMember(body.id) : await updateTeamMember(body.id,body.data||{});
+          await cleanup(old);
+          return ok(res,deleting?{}:{member:result});
+        }
         case 'move':   return ok(res, { members: await moveTeamMember(body.id, body.direction) });
         default: return badRequest(res, 'Неизвестное действие');
       }

@@ -76,26 +76,11 @@ export async function downloadTelegramFile(api, fileId) {
 export async function proceedWebLogin(ctx) {
   const loginToken = ctx.session.loginToken;
   if (!loginToken) return false;
-  const user = await ensureTelegramUser(ctx.from);
-
-  if (user.phone) {
-    ctx.session.loginToken = null;
-    try {
-      await completeLoginToken(loginToken, ctx.from, user.phone);
-    } catch (e) {
-      await ctx.reply(`Не получилось завершить вход на сайте: ${e.message}`);
-      return true;
-    }
-    await ctx.reply('✅ *Вход подтверждён!*\n\nВернитесь на вкладку сайта — вы уже вошли.', {
-      reply_markup: new InlineKeyboard().url('🌐 Открыть сайт', SITE_URL), parse_mode: 'Markdown',
-    });
-    return true;
-  }
-
-  await ctx.reply(
-    'Чтобы завершить вход на сайте, поделитесь номером телефона — так администратор сможет связаться с вами по брони.',
-    { reply_markup: { keyboard: [[{ text: '📱 Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } },
-  );
+  ctx.session.loginToken = null;
+  try {
+    await completeLoginToken(loginToken,ctx.from);
+    await ctx.reply('Вход подтверждён. Вернитесь на сайт.');
+  } catch(e){await ctx.reply('Не удалось завершить вход. Запросите новую ссылку на сайте.')}
   return true;
 }
 
@@ -111,11 +96,12 @@ export async function isSubscribed(api, userId) {
   }
 }
 
-export function guestMenu(isStaff = false) {
+export function guestMenu(isStaff = false, alerts=true) {
   const kb = new InlineKeyboard()
     .webApp("🪑 Открыть Cat's Pajamas", `${SITE_URL}/app`).row()
-    .text('📝 Забронировать текстом', 'bk').row()
+    .text('📝 Забронировать', 'bk').row()
     .text('📋 Мои брони', 'my').row()
+    .text(alerts?'🔔 Анонсы включены · выключить':'🔕 Анонсы выключены · включить',alerts?'alerts:off':'alerts:on').row()
     .text('🎖 Мой уровень', 'loy').row();
   if (isStaff) kb.text('🛠 Админ-панель', 'adminmenu').row();
   return kb;

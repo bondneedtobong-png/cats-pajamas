@@ -67,6 +67,7 @@ export function rowToUser(r) {
     id: r.id,
     name: r.name || '',
     phone: r.phone || '',
+    email: r.email || '',
     telegramId: r.telegram_id || null,
     telegramUsername: r.telegram_username || null,
     role: r.role || 'guest',

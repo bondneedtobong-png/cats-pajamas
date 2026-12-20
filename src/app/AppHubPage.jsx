@@ -11,7 +11,7 @@ import './apphub.css';
 // regular site nav — Telegram Mini Apps are the only intended entry point,
 // though it works fine in a normal browser too (just skips the auto-login).
 const TILES = [
-  { to: '/booking',               icon: '🪑', label: 'План зала',   hint: 'Выбрать стол и время' },
+  { to: '/booking',               icon: '🪑', label: 'Бронирование',   hint: 'Оставить заявку бармену' },
   { to: '/profile?tab=reservations', icon: '📋', label: 'Мои брони',  hint: 'Что уже забронировано' },
   { to: '/profile?tab=loyalty',   icon: '🎖', label: 'Мой уровень', hint: 'Растёт с каждой бронью' },
   { to: '/',                      icon: '📅', label: 'События',     hint: 'Афиша заведения' },

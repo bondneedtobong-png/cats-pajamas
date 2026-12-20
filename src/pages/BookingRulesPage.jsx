@@ -37,14 +37,12 @@ export default function BookingRulesPage() {
         <section style={{ marginBottom: 32 }}>
           <h2 style={{ fontSize: 11, letterSpacing: 2, color: '#D4A843', marginBottom: 14 }}>ПОРЯДОК БРОНИРОВАНИЯ</h2>
           <p style={{ fontSize: 14, lineHeight: 1.8, color: 'rgba(242,237,228,0.65)' }}>
-            Полный текст правил и оферты размещается здесь после юридической проверки владельцем заведения.
+            Выберите вечер и время по Самаре, укажите количество гостей, имя и способ связи. Стол подбирает команда бара. Заявка становится бронью после подтверждения сотрудником.
             Для уточнения актуальных условий обратитесь к администратору.
           </p>
         </section>
 
-        <div style={{ fontSize: 11, color: 'rgba(242,237,228,0.25)', padding: '12px 14px', border: '1px solid rgba(212,168,67,0.1)', lineHeight: 1.6 }}>
-          {BOOKING_RULES.legalNote}
-        </div>
+
       </div>
     </div>
   );

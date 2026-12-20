@@ -23,6 +23,7 @@ export function useTelegramWebApp(onAuth) {
     }
 
     if (window.Telegram?.WebApp) { tryAuth(); return; }
+    if(!location.hash.includes('tgWebAppData='))return;
     const script = document.createElement('script');
     script.src = 'https://telegram.org/js/telegram-web-app.js';
     script.async = true;

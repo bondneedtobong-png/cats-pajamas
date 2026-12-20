@@ -2,7 +2,7 @@ import { patchConfig, configConflict } from './configWrite.js';
 import { supabase } from './supabase.js';
 import { TABLES, activeSeats } from '../../src/booking/tablesConfig.js';
 import {
-  timeToMin, minToTime, reservationInstant, barEveningDate,
+  timeToMin, minToTime, reservationInstant, barEveningDate, visitDate, upcomingEveningDates,
   WORKING_HOURS, NIGHT_CUTOFF_MIN, SLOT_STEP_MIN, LAST_SLOT_BEFORE_CLOSE_MIN,
 } from '../../src/booking/barTime.js';
 import { notifyStaff, notifyStaffPhoto, editStaffMessage, deleteStaffMessage } from './staffNotify.js';
@@ -110,6 +110,7 @@ function rowToRes(r) {
     cancellationReason: r.cancellation_reason || null,
     guestName: r.guest_name || '',
     guestPhone: r.guest_phone || '',
+    guestTelegram: r.guest_telegram || '',
     note: r.note || '',
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -232,7 +233,7 @@ export async function assertDateBookable(date) {
 // Нумерация ЗОННАЯ (решение владельца): «Основной зал, стол №2», «У окна,
 // стол №3», «Диван №1». Внутренние id (T1/B1) гостю и бармену не показываются.
 function tableStaffLabel(table, tableId) {
-  if (!table) return `Стол ${tableId}`;
+  if (!table) return tableId ? `Стол ${tableId}` : 'Без выбора стола · проверьте наличие мест';
   return table.type === 'booth'
     ? `Диван №${table.num}`
     : `${table.zone}, стол №${table.num}`;
@@ -247,7 +248,7 @@ function seatsWord(n) {
 
 /** Человеческое описание стола для гостя: «Основной зал, стол №2 · 4 места». */
 export function tableGuestLabel(table) {
-  if (!table) return 'Стол';
+  if (!table) return 'Без выбора стола';
   const seats = activeSeats(table);
   return `${tableStaffLabel(table)} · ${seats} ${seatsWord(seats)}`;
 }
@@ -259,10 +260,12 @@ export function staffBookingText(r, table) {
     '🪑 *Заявка на бронь*',
     '',
     tableStaffLabel(table, r.tableId),
-    `📅 ${fmtDateRu(r.date)} · приход к ${r.timeFrom}`,
+    `📅 ${fmtDateRu(visitDate(r.date,r.timeFrom))} · приход к ${r.timeFrom}`,
     `👥 ${r.guestsCount} ${r.guestsCount === 1 ? 'гость' : 'гостей'}`,
     `👤 ${mdEscape(r.guestName)}${r.guestPhone ? ' · ' + mdEscape(r.guestPhone) : ''}`,
   ];
+  if(r.guestTelegram) lines.push('Telegram: '+mdEscape(r.guestTelegram));
+  if(r.id.startsWith('w_'))lines.push('№ '+r.id.slice(-6).toUpperCase()+' · Свяжитесь с гостем лично');
   if (r.note) lines.push(`💬 ${mdEscape(r.note)}`);
   if (r.depositPrice > 0) {
     lines.push(`💰 Депозит: ${r.depositPrice} ₽${r.depositStatus === 'paid_mock' ? ' · демо, деньги не получены' : ''}`);
@@ -286,7 +289,7 @@ async function sendStaffBookingRequest(res, table) {
   // Заявка уходит картинкой плана с выделенным столом; если рендер или
   // отправка фото не удались — фолбэк на обычный текст, заявка важнее красоты.
   let messageId = null;
-  try {
+  if(res.tableId) try {
     const png = await renderPlanPng(res.tableId);
     messageId = await notifyStaffPhoto(png, staffBookingText(res, table), opts);
   } catch (e) {
@@ -356,7 +359,7 @@ async function expireStalePending(rows) {
     const { data: changed, error } = await supabase.from('reservations').update({
       status: 'cancelled', cancelled_at: cancelledAt, cancellation_reason: reason,
     }).eq('id', r.id).eq('status', 'pending').eq('date', r.date)
-      .eq('time_from', r.timeFrom).eq('table_id', r.tableId)
+      .eq('time_from', r.timeFrom).filter('table_id', r.tableId == null ? 'is':'eq', r.tableId)
       .eq('created_at', r.createdAt).select('*').maybeSingle();
     if (error) throw new Error(error.message);
     if (!changed) {
@@ -438,7 +441,7 @@ async function statusMapForDate(date) {
     map[o.tableId] = { status: 'occupied', occupancy: o, reservation: null };
   }
   for (const r of reservations) {
-    if (!ACTIVE_STATUSES.includes(r.status)) continue;
+    if (!r.tableId || !ACTIVE_STATUSES.includes(r.status)) continue;
     const cur = map[r.tableId];
     if (r.status === 'seated') {
       map[r.tableId] = { status: 'occupied', occupancy: cur?.occupancy || null, reservation: r };
@@ -478,6 +481,41 @@ export async function getTablesWithStatusAdmin(date) {
       status: s.status, reservation: s.reservation, occupancy: s.occupancy,
     };
   });
+}
+
+export async function requestVisit(input,user,source='web') {
+  const {date,timeFrom,guestsCount,channel,requestId}=input;
+  const name=typeof input.guestName==='string'?input.guestName.trim():'';
+  const contact=typeof input.contact==='string'?input.contact.trim():'';
+  const note=typeof input.note==='string'?input.note.trim():'';
+  if(!name || name.length>80 || note.length>500 || contact.length>64) throw bookingError('Проверьте имя, контакт и пожелания');
+  if(!Number.isInteger(guestsCount)||guestsCount<1||guestsCount>99)throw bookingError('Укажите число гостей от 1 до 99');
+  if(typeof requestId!=='string'||!/^[a-f0-9]{32}$/.test(requestId))throw bookingError('Обновите страницу');
+  const phone=contact.replace(/[ ()-]/g,'').replace(/^8(?=\d{10}$)/,'+7').replace(/^(?=\d)/,'+');
+  if(channel==='telegram'?!/^@[a-zA-Z][a-zA-Z0-9_]{4,31}$/.test(contact):channel!=='phone'||!/^\+?[1-9]\d{9,14}$/.test(phone))throw bookingError('Укажите телефон с кодом страны или Telegram в формате @username');
+  assertArrival(date,timeFrom);
+  if(reservationInstant(date,timeFrom).getTime()<=Date.now())throw bookingError('Это время уже прошло — выберите другое');
+  if(!upcomingEveningDates(30).includes(date))throw bookingError('Выберите один из ближайших 30 вечеров');
+  await assertDateBookable(date);
+  const id=(source==='telegram_bot'?'tg_':'w_')+requestId;
+  const column=channel==='phone'?'guest_phone':'guest_telegram';
+  const {data:prior,error:lookupError}=await supabase.from('reservations')
+    .select('id').eq(column,channel==='phone'?phone:contact)
+    .in('status',['pending','confirmed']).eq('date',date).limit(3);
+  if(lookupError)throw new Error(lookupError.message);
+  if(prior?.some(r=>r.id===id))return {id};
+  if(prior?.length>=2)throw bookingError('Уже есть заявки на этот вечер. Чтобы изменить их, позвоните в бар.');
+  const now=new Date().toISOString();
+  const row={id,table_id:null,guest_id:user?.id||null,source,status:'pending',date,
+    time_from:timeFrom,time_to:minToTime(timeToMin(timeFrom)+LEGACY_TIME_TO_MIN),
+    guest_name:name,guest_phone:channel==='phone'?phone:'',guest_telegram:channel==='telegram'?contact:'',
+    guests_count:guestsCount,note,created_at:now,updated_at:now,deposit_price:0,deposit_status:'not_required'};
+  const {data,error}=await supabase.from('reservations').insert(row).select().single();
+  if(error?.code==='23505') return {id};
+  if(error)throw new Error(error.message);
+  const reservation=rowToRes(data);
+  await sendStaffBookingRequest(reservation,null).catch(e=>console.error('[booking] notify:',e.message));
+  return {id};
 }
 
 export async function createReservation(p) {
@@ -567,7 +605,7 @@ export async function createReservation(p) {
       ? `\n💰 Депозит ${depositPrice} ₽ — способ внесения уточните у бармена. Онлайн-оплата пока недоступна.\n`
       : '\n';
     getGuestTelegramId(guestId).then(tgId => tgId && notifyGuestTg(tgId,
-      `📨 *Заявка отправлена!*\n\n${tableStaffLabel(table, tableId)}\n📅 ${fmtDateRu(date)} · к ${timeFrom}${depLine}\n`
+      `📨 *Заявка отправлена!*\n\n${tableStaffLabel(table, tableId)}\n📅 ${fmtDateRu(visitDate(date,timeFrom))} · к ${timeFrom}${depLine}\n`
       + 'Бронь подтверждает бармен — обычно это занимает несколько минут. Уведомление придёт сюда же 🎷',
     )).catch(() => {});
   }
@@ -591,7 +629,7 @@ export async function cancelReservation(id, reason = '', opts = {}) {
     status: 'cancelled', cancelled_at: new Date().toISOString(),
     cancellation_reason: reason,
   }).eq('id', id).eq('status', existing.status)
-    .eq('table_id', existing.table_id).eq('date', existing.date).eq('time_from', existing.time_from);
+    .filter('table_id',existing.table_id==null?'is':'eq',existing.table_id).eq('date', existing.date).eq('time_from', existing.time_from);
   if (!opts.staffOverride) q = q.eq('guest_id', opts.guestId);
   const { data, error } = await q.select().maybeSingle();
   if (error) throw new Error(error.message);
@@ -632,7 +670,7 @@ export async function updateReservationStatus(id, newStatus, { fromStatus, expec
   let query = supabase.from('reservations').update(patch).eq('id', id).eq('status', existing.status);
   query = query.eq('date', expectedDate ?? existing.date)
     .eq('time_from', expectedTimeFrom ?? existing.time_from)
-    .eq('table_id', expectedTableId ?? existing.table_id);
+    .filter('table_id',(expectedTableId ?? existing.table_id)==null?'is':'eq',expectedTableId ?? existing.table_id);
   const { data, error } = await query.select().maybeSingle();
   if (error) {
     if (error.code === '23505') throw bookingError('Этот стол сейчас занят гостями');
@@ -744,7 +782,7 @@ function transferSnapshot(expected) {
     || Object.keys(expected).length !== TRANSFER_SNAPSHOT_FIELDS.length
     || !TRANSFER_SNAPSHOT_FIELDS.every(key => Object.hasOwn(expected, key))
     || ![...ACTIVE_STATUSES, ...FINAL_STATUSES].includes(expected.status)
-    || typeof expected.tableId !== 'string' || !expected.tableId.trim()
+    || (expected.tableId!==null && (typeof expected.tableId !== 'string' || !expected.tableId.trim()))
     || typeof expected.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(expected.date)
     || !Number.isFinite(Date.parse(expected.date + 'T00:00:00Z'))
     || new Date(expected.date + 'T00:00:00Z').toISOString().slice(0, 10) !== expected.date
@@ -773,12 +811,14 @@ export async function updateReservation(id, updates, expected) {
   const relocating = ['tableId', 'date', 'timeFrom', 'timeTo'].some(k => Object.hasOwn(updates, k) && updates[k] !== existing[k]);
   const target = { ...existing, ...updates };
   if (Object.hasOwn(updates, 'timeTo')) assertClockTime(target.timeTo, 'Выберите корректное время окончания');
-  if (relocating || Object.hasOwn(updates, 'guestsCount')) {
+  if (!target.tableId && (!Number.isInteger(target.guestsCount)||target.guestsCount<1||target.guestsCount>99)) throw bookingError('Проверьте число гостей');
+  if (target.tableId && (relocating || Object.hasOwn(updates, 'guestsCount'))) {
     const table = (await getTablesMerged()).find(t => t.id === target.tableId);
     if (!table) throw bookingError('Такого стола нет на плане');
     assertPartySize(target.guestsCount, table);
   }
   if (relocating) {
+    if(!target.tableId)throw bookingError('Выберите стол');
     if (existing.status === 'seated') throw bookingError('Перенос после посадки пока недоступен — обратитесь к администратору');
     if (!['pending', 'confirmed'].includes(existing.status)) throw bookingError('Перенос брони в финальном статусе недоступен');
     assertArrival(target.date, target.timeFrom);
@@ -795,7 +835,7 @@ export async function updateReservation(id, updates, expected) {
   const patch = {};
   for (const [k, v] of Object.entries(updates)) if (Object.hasOwn(map, k)) patch[map[k]] = v;
   const { data, error } = await supabase.from('reservations').update(patch)
-    .eq('id', id).eq('status', original.status).eq('table_id', original.tableId)
+    .eq('id', id).eq('status', original.status).filter('table_id',original.tableId==null?'is':'eq',original.tableId)
     .eq('date', original.date).eq('time_from', original.timeFrom).eq('time_to', original.timeTo)
     .eq('guests_count', original.guestsCount).select().maybeSingle();
   if (error) {

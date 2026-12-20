@@ -9,7 +9,7 @@ import { getGuestContact } from '../_lib/guests.js';
 import { notifyGuestTg, notifyGuestTgPhoto } from '../_lib/telegramNotify.js';
 import { editStaffMessage } from '../_lib/staffNotify.js';
 import { renderPlanPng } from '../_lib/planImage.js';
-import { barEveningDate } from '../../src/booking/barTime.js';
+import { barEveningDate,reservationInstant,visitDate } from '../../src/booking/barTime.js';
 import {
   fmtDate, escapeMd, staffName, STATUS_LABEL, STATUS_EMOJI,
   findTable, REJECT_REASONS, rejectReasonKeyboard, resetSession,
@@ -19,19 +19,19 @@ export const staffReservationsComposer = new Composer();
 
 export async function performConfirm(id, who) {
   const r = await updateReservationStatus(id, 'confirmed', { fromStatus: 'pending' });
-  const table = await findTable(r.tableId);
+  const table = r.tableId ? await findTable(r.tableId).catch(()=>null) : null;
   if (r.staffMessageId) {
-    editStaffMessage(r.staffMessageId, staffBookingText(r, table) + `\n\n✅ Подтвердил ${who}`).catch(() => {});
+    await editStaffMessage(r.staffMessageId, staffBookingText(r, table) + `\n\n✅ Подтвердил ${who}`).catch(() => {});
   }
-  getGuestTelegramId(r.guestId).then(async (tgId) => {
+  await getGuestTelegramId(r.guestId).then(async (tgId) => {
     if (!tgId) return;
     const depLine = r.depositPrice > 0
       ? `💰 Депозит ${r.depositPrice} ₽ — способ внесения уточните у бармена. Онлайн-оплата пока недоступна.\n`
       : '';
-    const caption = `✅ *Бронь подтверждена!*\n\nЖдём вас ${fmtDate(r.date)} к ${r.timeFrom}.\n🪑 ${tableGuestLabel(table)}\n${depLine}\n`
+    const caption = `✅ *Бронь подтверждена!*\n\nЖдём вас ${visitDate(r.date,r.timeFrom).split('-').reverse().join('.')} к ${r.timeFrom}.\n🪑 ${tableGuestLabel(table)}\n${depLine}\n`
       + 'Передумаете — отмените в «📋 Мои брони» или на сайте.';
     let sent = false;
-    try {
+    if(r.tableId) try {
       sent = await notifyGuestTgPhoto(tgId, await renderPlanPng(r.tableId), caption);
     } catch {}
     if (!sent) await notifyGuestTg(tgId, caption);
@@ -41,13 +41,13 @@ export async function performConfirm(id, who) {
 
 export async function performReject(id, reason, who, fromStatus = 'pending') {
   const r = await cancelReservation(id, reason, { editStaffMessage: false, staffOverride: true, fromStatus });
-  const table = await findTable(r.tableId);
+  const table = r.tableId ? await findTable(r.tableId).catch(()=>null) : null;
   if (r.staffMessageId) {
-    editStaffMessage(r.staffMessageId, staffBookingText(r, table) + `\n\n❌ Отклонил ${who}: ${escapeMd(reason)}`).catch(() => {});
+    await editStaffMessage(r.staffMessageId, staffBookingText(r, table) + `\n\n❌ Отклонил ${who}: ${escapeMd(reason)}`).catch(() => {});
   }
   getGuestTelegramId(r.guestId).then(tgId => tgId && notifyGuestTg(tgId,
-    `😿 *${fromStatus === 'pending' ? 'Бронь не подтверждена' : 'Бронь отменена'}*\n\n${fmtDate(r.date)} к ${r.timeFrom} — ${escapeMd(reason.toLowerCase())}.\n\n`
-    + 'Попробуйте другое время или другой стол. И помните: барная стойка не бронируется — за ней место найдётся, просто приходите 🎷',
+    `😿 *${fromStatus === 'pending' ? 'Бронь не подтверждена' : 'Бронь отменена'}*\n\n${visitDate(r.date,r.timeFrom).split('-').reverse().join('.')} к ${r.timeFrom} — ${escapeMd(reason.toLowerCase())}.\n\n`
+    + 'Попробуйте другое время. И помните: барная стойка не бронируется — за ней место найдётся, просто приходите 🎷',
   )).catch(() => {});
   return r;
 }
@@ -71,14 +71,14 @@ async function admListContent() {
   const upcoming = all
     .filter(r => ['pending', 'confirmed', 'seated'].includes(r.status))
     .filter(r => r.date >= today)
-    .sort((a, b) => (a.date + a.timeFrom < b.date + b.timeFrom ? -1 : 1))
+    .sort((a, b) => reservationInstant(a.date,a.timeFrom)-reservationInstant(b.date,b.timeFrom))
     .slice(0, 25);
   const kb = new InlineKeyboard();
   for (const r of upcoming) {
     const t = tables.find(x => x.id === r.tableId);
-    const label = t ? `${t.zoneShort || ''} ${t.num ?? t.id}`.trim() : r.tableId;
+    const label = t ? `${t.zoneShort || ''} ${t.num ?? t.id}`.trim() : 'Без стола';
     kb.text(
-      `${STATUS_EMOJI[r.status] || ''} ${fmtDate(r.date)} ${r.timeFrom} · ${label} · ${r.guestName || 'Гость'}`,
+      `${STATUS_EMOJI[r.status] || ''} ${visitDate(r.date,r.timeFrom).split('-').reverse().join('.')} ${r.timeFrom} · ${label} · ${r.guestName || 'Гость'}`,
       `admv:${r.id}`,
     ).row();
   }
@@ -94,19 +94,20 @@ async function admDetailContent(id) {
   if (!r) {
     return { text: 'Бронь не найдена — возможно, уже удалена.', kb: new InlineKeyboard().text('‹ К списку', 'adm') };
   }
-  const table = await findTable(r.tableId);
-  const contact = r.guestId ? await getGuestContact(r.guestId).catch(() => null) : null;
+  const table = r.tableId ? await findTable(r.tableId).catch(()=>null) : null;
+  const contact = !r.guestTelegram && r.guestId ? await getGuestContact(r.guestId).catch(() => null) : null;
   const src = r.source === 'telegram_bot' ? 'Telegram-бот' : r.source === 'web' ? 'сайт' : 'звонок / вручную';
   const phone = r.guestPhone || contact?.phone || '';
   const lines = [
     `${STATUS_EMOJI[r.status] || ''} *Бронь — ${STATUS_LABEL[r.status] || r.status}*`,
     '',
     `🪑 ${tableGuestLabel(table)}`,
-    `📅 ${fmtDate(r.date)} · приход к ${r.timeFrom}`,
+    `📅 ${visitDate(r.date,r.timeFrom).split('-').reverse().join('.')} · приход к ${r.timeFrom}`,
     `👤 ${escapeMd(r.guestName || 'Гость')} · ${r.guestsCount} чел.`,
   ];
-  if (phone) lines.push(`📞 +${phone}`);
-  if (contact?.telegramUsername) lines.push(`✈️ @${escapeMd(contact.telegramUsername)}`);
+  if(r.guestTelegram)lines.push('Telegram: '+escapeMd(r.guestTelegram));
+  else if(phone)lines.push('📞 '+escapeMd(phone));
+  if (!r.guestTelegram && contact?.telegramUsername) lines.push(`✈️ @${escapeMd(contact.telegramUsername)}`);
   if (r.note) lines.push(`💬 ${escapeMd(r.note)}`);
   lines.push(`🌐 Источник: ${src}`);
   if (r.cancellationReason) lines.push(`❕ Причина отмены: ${escapeMd(r.cancellationReason)}`);
@@ -146,15 +147,15 @@ async function admAction(ctx, id, action, okText) {
 
 staffReservationsComposer.callbackQuery(/^admok:(.+)$/, (ctx) => admAction(ctx, ctx.match[1],
   () => performConfirm(ctx.match[1], staffName(ctx.from)),
-  'Подтверждено — гость получил уведомление'));
+  'Подтверждено — проверьте связь с гостем'));
 
 staffReservationsComposer.callbackQuery(/^admno:(.+)$/, (ctx) => admAction(ctx, ctx.match[1],
   () => performReject(ctx.match[1], 'Отменена персоналом', staffName(ctx.from)),
-  'Отменено — гость получил уведомление'));
+  'Отменено — проверьте связь с гостем'));
 
 staffReservationsComposer.callbackQuery(/^admcancel:(.+)$/, (ctx) => admAction(ctx, ctx.match[1],
   () => performReject(ctx.match[1], 'Отменена персоналом', staffName(ctx.from), 'confirmed'),
-  'Отменено — гость получил уведомление'));
+  'Отменено — проверьте связь с гостем'));
 
 staffReservationsComposer.callbackQuery(/^admseat:(.+)$/, (ctx) => admAction(ctx, ctx.match[1],
   () => updateReservationStatus(ctx.match[1], 'seated', { fromStatus: 'confirmed' }),
@@ -173,7 +174,7 @@ staffReservationsComposer.callbackQuery(/^stok:(.+)$/, async (ctx) => {
   if (!isTelegramStaff(ctx.from.id)) return ctx.answerCallbackQuery({ text: 'Нет доступа', show_alert: true });
   try {
     await performConfirm(ctx.match[1], staffName(ctx.from));
-    return ctx.answerCallbackQuery({ text: 'Подтверждено — гость получил уведомление' });
+    return ctx.answerCallbackQuery({ text: 'Подтверждено — проверьте связь с гостем' });
   } catch (e) {
     return answerAlreadyHandled(ctx, ctx.match[1], e);
   }
@@ -194,7 +195,7 @@ staffReservationsComposer.callbackQuery(/^stnor:([^:]+):(nomest|closed)$/, async
   if (!isTelegramStaff(ctx.from.id)) return ctx.answerCallbackQuery({ text: 'Нет доступа', show_alert: true });
   try {
     await performReject(ctx.match[1], REJECT_REASONS[ctx.match[2]], staffName(ctx.from));
-    return ctx.answerCallbackQuery({ text: 'Отклонено — гость получил уведомление' });
+    return ctx.answerCallbackQuery({ text: 'Отклонено — проверьте связь с гостем' });
   } catch (e) {
     return answerAlreadyHandled(ctx, ctx.match[1], e);
   }
@@ -257,7 +258,7 @@ staffReservationsComposer.on('message:text', async (ctx, next) => {
     resetSession(ctx);
     try {
       await performReject(rejectId, ctx.message.text.trim().slice(0, 200), staffName(ctx.from));
-      return ctx.reply('❌ Заявка отклонена, гость получил уведомление.',
+      return ctx.reply('❌ Заявка отклонена, проверьте связь с гостем.',
         { message_thread_id: ctx.message.message_thread_id });
     } catch (e) {
       return ctx.reply(`Не получилось отклонить: ${e.message}`,

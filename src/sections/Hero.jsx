@@ -58,9 +58,9 @@ export default function Hero({ tx }) {
           Hero уходит с экрана, и рисует один кадр при reduced-motion. */}
       <div className="hero__bg">
         <SilkBackground />
+        <div className="hero__vignette" />
+        <div className="hero__grad" />
       </div>
-      <div className="hero__vignette" />
-      <div className="hero__grad" />
 
       {!curtainDone && (
         <div className="hero__curtain-wrap">
@@ -73,7 +73,6 @@ export default function Hero({ tx }) {
         <div className="hero__side hero__side--left">
           <SideCard id="about"    image={pageImages.about}    label={tx.navAbout} />
           <SideCard id="team"     image={pageImages.team}     label={tx.navTeam} />
-          <SideCard id="menu"     image={pageImages.menu}     label={tx.navMenu} />
         </div>
 
         <div className="hero__content">

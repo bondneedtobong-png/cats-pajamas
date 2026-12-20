@@ -1,3 +1,4 @@
+import Guestbook from './reviews/Guestbook.jsx';
 import { useState, lazy, Suspense } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { HOME_META, usePageMeta } from './usePageMeta.js';
@@ -7,9 +8,7 @@ import Hero     from './sections/Hero.jsx';
 import About    from './sections/About.jsx';
 import Wall     from './sections/Wall.jsx';
 import Team     from './sections/Team.jsx';
-import Menu     from './sections/Menu.jsx';
 import Events   from './sections/Events.jsx';
-import GameCta  from './sections/GameCta.jsx';
 // import Shelf from './sections/Shelf.jsx'; // полка в разработке, решение владельца 2026-07-05
 import Contacts from './sections/Contacts.jsx';
 import Footer   from './sections/Footer.jsx';
@@ -20,8 +19,7 @@ import ErrorBoundary    from './ErrorBoundary.jsx';
 // Не-лендинговые маршруты грузим лениво: они не нужны для первой отрисовки
 // главной (LCP), а /admin особенно тяжёлый. MainSite ниже остаётся eager.
 // Обёрнуто в <Suspense> в App().
-const FloorPlanPage    = lazy(() => import('./booking/FloorPlanPage.jsx'));
-const BarMenuPage      = lazy(() => import('./menu/BarMenuPage.jsx'));
+const VisitPage    = lazy(() => import('./booking/VisitPage.jsx'));
 const AuthPage         = lazy(() => import('./auth/AuthPage.jsx'));
 const ProfilePage      = lazy(() => import('./profile/ProfilePage.jsx'));
 const AppHubPage       = lazy(() => import('./app/AppHubPage.jsx'));
@@ -40,6 +38,7 @@ const NotFoundPage     = lazy(() => import('./pages/NotFoundPage.jsx'));
 // PageBackdrop.jsx оставлены в репо неиспользуемыми, не удалены.
 function MainSite() {
   usePageMeta(HOME_META);
+  const [hasReviews,setHasReviews]=useState(false);
   const [lang, setLang] = useState('ru');
   // Login opens as an overlay (see AuthModal) instead of navigating away to
   // /auth and losing scroll position — triggered from Nav's "Войти через
@@ -51,7 +50,7 @@ function MainSite() {
 
   return (
     <div className="app" data-theme="A">
-      <Nav tx={tx} lang={lang} onLangToggle={toggleLang} onRequestAuth={() => setAuthOpen(true)} />
+      <Nav hasReviews={hasReviews} tx={tx} lang={lang} onLangToggle={toggleLang} onRequestAuth={() => setAuthOpen(true)} />
 
       <main>
         <Hero tx={tx} />
@@ -60,24 +59,9 @@ function MainSite() {
             скриптом из public/uploads/showcase (см. Wall.jsx). */}
         <Wall tx={tx} />
         <Team tx={tx} />
-        <Menu tx={tx} />
-        {/* Интерлюдия между главами IV и V: вход в мини-игру «Симулятор
-            бармена» (отдельное приложение, nginx отдаёт по /game/). Стоит
-            сразу после барной карты — гость только что листал коктейли, и
-            предложение собрать их самому читается продолжением, а не врезкой.
-            Не глава: нумерация sec-label не сдвигается. */}
-        <GameCta tx={tx} />
-        {/* Главы V и VI лежат в одной обёртке ради общего фонового слоя
-            «дорожка винила» — он идёт сквозным от афиши до контактов.
-            Обёртка ЧИСТО фоновая (position: relative + слой), разметку секций
-            не меняет. Футер в неё намеренно НЕ входит: финальная плашка со
-            ссылкой на правила бронирования остаётся без декора. */}
-        <div className="chapters-vinyl">
-          <div className="bg-vinyl" />
-          <Events tx={tx} lang={lang} />
-          {/* <Shelf tx={tx} lang={lang} onRequestAuth={() => setAuthOpen(true)} /> — полка в разработке */}
-          <Contacts tx={tx} />
-        </div>
+        <Events tx={tx} lang={lang} />
+        <Guestbook onReady={setHasReviews} lang={lang} />
+        <Contacts tx={hasReviews?tx:{...tx,contactsLabel:tx.contactsLabel.replace(' VI ·',' V ·')}} />
         <Footer tx={tx} />
       </main>
 
@@ -104,8 +88,7 @@ export default function App() {
       <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/"        element={<MainSite />} />
-          <Route path="/booking" element={<FloorPlanPage />} />
-          <Route path="/menu"    element={<BarMenuPage />} />
+          <Route path="/booking" element={<VisitPage />} />
           <Route path="/auth"    element={<AuthPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/app"     element={<AppHubPage />} />

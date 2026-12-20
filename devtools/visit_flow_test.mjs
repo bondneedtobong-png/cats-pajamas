@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {Bot,session} from 'grammy';
+import {createDb,startPgrestMock} from './pgrest-mock.mjs';
+Object.assign(process.env,{SUPABASE_URL:'http://127.0.0.1:54326',SUPABASE_ANON_KEY:'x',SUPABASE_SERVICE_ROLE_KEY:'x',SESSION_SECRET:'fake-test-key',TELEGRAM_BOT_TOKEN:'',NODE_ENV:'test'});
+const db=createDb({users:[]});
+const server=await startPgrestMock(db,54326);
+try {
+ const {requestVisit}=await import('../api/_lib/booking.js');
+ const visit={date:new Date(Date.now()+3*86400000).toISOString().slice(0,10),timeFrom:'20:00',guestsCount:2,channel:'telegram',guestName:'Test',contact:'@test_guest',requestId:'a'.repeat(32),tableId:'ignored'};
+ await assert.rejects(requestVisit({...visit,contact:''}));
+ await requestVisit(visit);
+ await requestVisit(visit);
+ await requestVisit({...visit,contact:'@guest_two',requestId:'b'.repeat(32)});
+ assert.equal(db.t('reservations').length,2);
+ assert(db.t('reservations').every(r=>r.table_id===null&&r.guest_id===null&&r.status==='pending'));
+ assert.equal(db.t('users').length,0);
+ console.log('PASS anonymous, retry, concurrent guests');
+ const {createLoginToken,checkLoginToken}=await import('../api/_lib/auth.js');
+ const {guestComposer}=await import('../api/bot/guest.js');
+ const {token}=await createLoginToken();
+ const bot=new Bot('123:fake',{botInfo:{id:123,is_bot:true,first_name:'Test',username:'fixturebot'}});
+ bot.api.config.use(async()=>({ok:true,result:true}));
+ bot.use(session({initial:()=>({})}));
+ bot.use(guestComposer);
+ const from={id:4041,is_bot:false,first_name:'Test'};
+ const message={message_id:2,date:Math.floor(Date.now()/1000),from,chat:{id:from.id,type:'private'},text:'/start login_'+token,entities:[{type:'bot_command',offset:0,length:6}]};
+ await bot.handleUpdate({update_id:1,message});
+ assert.equal((await checkLoginToken(token)).status,'pending');
+ await bot.handleUpdate({update_id:2,callback_query:{id:'1',from,message,data:'login:'+token}});
+ assert.equal((await checkLoginToken(token)).status,'completed');
+ assert.notEqual((await checkLoginToken(token)).status,'completed');
+ console.log('PASS Telegram approval and single-use login');
+} finally { server.close(); server.closeAllConnections(); }

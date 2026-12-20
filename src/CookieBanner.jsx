@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { getConsent, setConsent } from './analytics.js';
 
 export default function CookieBanner() {
+  const {pathname}=useLocation();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -12,7 +13,7 @@ export default function CookieBanner() {
   function accept() { setConsent('accepted'); setVisible(false); }
   function decline() { setConsent('declined'); setVisible(false); }
 
-  if (!visible) return null;
+  if (!visible || pathname === '/admin') return null;
 
   return (
     <div className="cookie-banner">

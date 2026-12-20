@@ -18,7 +18,7 @@ const { default: handler } = await import('../api/reservations.js');
 const { issueToken } = await import('../api/_lib/session.js');
 const { reservationInstant } = await import('../src/booking/barTime.js');
 const { TABLES, activeSeats } = await import('../src/booking/tablesConfig.js');
-const base = { tableId: 'T1', date: '2099-10-12', timeFrom: '20:00', guestsCount: 2, guestName: 'Guest' };
+const base = { source: 'phone_manual', tableId: 'T1', date: '2099-10-12', timeFrom: '20:00', guestsCount: 2, guestName: 'Guest' };
 function currentSnapshot(id) {
   const row = db.t('reservations').find(r => r.id === id);
   return { status: row.status, tableId: row.table_id, date: row.date, timeFrom: row.time_from, timeTo: row.time_to, guestsCount: row.guests_count };

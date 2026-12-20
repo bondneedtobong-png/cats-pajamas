@@ -28,7 +28,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const { admin, scope } = req.query;
       if (admin) {
-        if (!user || user.role !== 'admin') return forbidden(res);
+        if (!user || !['admin','editor'].includes(user.role)) return forbidden(res);
         return ok(res, { events: await getEvents({ scope: 'admin' }) });
       }
       const publicScope = scope === 'public' || scope === 'past' ? scope : 'upcoming';
@@ -37,7 +37,7 @@ export default async function handler(req, res) {
 
     // ─── POST: admin CRUD + фото ───────────────────────────────────────────
     if (req.method === 'POST') {
-      if (!user || user.role !== 'admin') return forbidden(res);
+      if (!user || !['admin','editor'].includes(user.role)) return forbidden(res);
       const body = await readBody(req);
       switch (body.action) {
         case 'create': return ok(res, { event: await createEvent(body.data || {}) });

@@ -1,11 +1,10 @@
 import { useState, useEffect, useRef, useId } from 'react';
 import AuthService from '../auth/AuthService.js';
 
-// Telegram — единственный способ входа/регистрации на сайте (см. AuthModal).
 // Уже вошедшему гостю показываем ссылку на профиль вместо повторного «войти».
 // Не залогинен — открывает вход поверх текущей страницы, а не уводит на
 // отдельный /auth (по прямому запросу пользователя).
-function TelegramNavLink({ loggedIn, onClick, onRequestAuth, tx }) {
+function AccountLink({ loggedIn, onClick, onRequestAuth, tx }) {
   if (loggedIn) {
     return (
       <a href="/profile" className="nav__profile u-glare" onClick={onClick} aria-label={tx.navProfile}>
@@ -33,7 +32,7 @@ function TelegramNavLink({ loggedIn, onClick, onRequestAuth, tx }) {
 // scroll-behavior:smooth + scroll-margin-top на секциях в index.css), никакой
 // index-навигации через App.jsx больше нет — активного «текущая страница»
 // состояния тоже нет (в макете владельца ссылки не подсвечиваются).
-export default function Nav({ tx, lang, onLangToggle, onRequestAuth }) {
+export default function Nav({hasReviews, tx, lang, onLangToggle, onRequestAuth }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const burgerRef = useRef(null);
   const menuId = useId();
@@ -53,7 +52,7 @@ export default function Nav({ tx, lang, onLangToggle, onRequestAuth }) {
   const loggedIn = AuthService.isAuthenticated();
   // Ссылка в админку видна только админам; сервер всё равно проверяет роль
   // на каждом запросе — скрытие здесь только чтобы не смущать гостей.
-  const isAdmin = AuthService.isAdmin();
+  const isAdmin = ['admin','editor','host'].includes(AuthService.getCurrentUser()?.role);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -84,8 +83,8 @@ export default function Nav({ tx, lang, onLangToggle, onRequestAuth }) {
         <div className="nav__links">
           <a href="#about"    className="nav__link u-glare">{tx.navAbout}</a>
           <a href="#team"     className="nav__link u-glare">{tx.navTeam}</a>
-          <a href="#menu"     className="nav__link u-glare">{tx.navMenu}</a>
           <a href="#events"   className="nav__link u-glare">{tx.navEvents}</a>
+          {hasReviews&&<a href="#reviews"   className="nav__link u-glare">{lang==='en'?'Reviews':'Отзывы'}</a>}
           {/* «Полка» скрыта — в разработке (решение владельца 2026-07-05) */}
           <a href="#contacts" className="nav__link u-glare">{tx.navContacts}</a>
         </div>
@@ -101,7 +100,7 @@ export default function Nav({ tx, lang, onLangToggle, onRequestAuth }) {
         )}
 
         <div className="nav__actions">
-          <TelegramNavLink loggedIn={loggedIn} onRequestAuth={onRequestAuth} tx={tx} />
+          <AccountLink loggedIn={loggedIn} onRequestAuth={onRequestAuth} tx={tx} />
           <button className="nav__lang u-glare" onClick={onLangToggle}>{tx.langBtn}</button>
           <a href="/booking" className="nav__cta u-glare">{tx.heroCta}</a>
         </div>
@@ -122,8 +121,8 @@ export default function Nav({ tx, lang, onLangToggle, onRequestAuth }) {
       <div id={menuId} className={`nav__mobile${menuOpen ? ' nav__mobile--open' : ''}`} inert={menuOpen ? undefined : ''} aria-hidden={!menuOpen}>
         <a href="#about"    className="nav__mobile-link u-glare" onClick={close}>{tx.navAbout}</a>
         <a href="#team"     className="nav__mobile-link u-glare" onClick={close}>{tx.navTeam}</a>
-        <a href="#menu"     className="nav__mobile-link u-glare" onClick={close}>{tx.navMenu}</a>
         <a href="#events"   className="nav__mobile-link u-glare" onClick={close}>{tx.navEvents}</a>
+        {hasReviews&&<a href="#reviews"   className="nav__mobile-link u-glare" onClick={close}>{lang==='en'?'Reviews':'Отзывы'}</a>}
         {/* «Полка» скрыта — в разработке (решение владельца 2026-07-05) */}
         <a href="#contacts" className="nav__mobile-link u-glare" onClick={close}>{tx.navContacts}</a>
         {isAdmin && (
@@ -132,7 +131,7 @@ export default function Nav({ tx, lang, onLangToggle, onRequestAuth }) {
           </a>
         )}
         <div className="nav__mobile-actions">
-          <TelegramNavLink loggedIn={loggedIn} onClick={close} onRequestAuth={onRequestAuth} tx={tx} />
+          <AccountLink loggedIn={loggedIn} onClick={close} onRequestAuth={onRequestAuth} tx={tx} />
           <button className="nav__lang u-glare" onClick={() => { onLangToggle(); close(); }}>{tx.langBtn}</button>
           <a href="/booking" className="nav__cta u-glare" onClick={close}>{tx.heroCta}</a>
         </div>

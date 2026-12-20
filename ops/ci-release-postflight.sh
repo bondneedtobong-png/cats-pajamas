@@ -7,10 +7,9 @@ cd /opt/cats-pajamas-club
 curl_args=(--silent --show-error --connect-timeout 5 --max-time 15 --resolve cats-pajamas.ru:443:127.0.0.1)
 body=$(mktemp)
 trap 'rm -f -- "$body"' EXIT
-for route in / /menu/ /booking /auth /profile /app /admin /booking-rules /privacy /game/; do
+for route in / /booking /auth /profile /app /admin /booking-rules /privacy /game/; do
   code=$(curl "${curl_args[@]}" -o "$body" -w '%{http_code}' "https://cats-pajamas.ru$route")
   [[ "$code" == 200 ]]
-  if [[ "$route" == /menu/ ]]; then node ops/verify-menu-html.mjs "$body"; fi
 done
 for route in "/ci-unknown-$sha" /booking/deeper "/assets/ci-missing-$sha.js" "/fonts/ci-missing-$sha.woff2"; do
   code=$(curl "${curl_args[@]}" -o "$body" -w '%{http_code}' "https://cats-pajamas.ru$route")
