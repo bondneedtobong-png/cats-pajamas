@@ -30,7 +30,8 @@ if git ls-tree -r --name-only "$commit" -- api src server.js bot-start.js packag
 fi
 umask 077
 mkdir -- "$target"
-tar -C dist -czf "$target/frontend.tar.gz" .
+# Preserve the deployed allowlist; these legacy draft PNGs are tracked but not served.
+tar -C dist -czf "$target/frontend.tar.gz" --exclude-from="$root/ops/frontend-release-exclusions.txt" .
 git archive --format=tar.gz --output="$target/backend-source.tar.gz" "$commit" -- \
   api src server.js bot-start.js package.json package-lock.json
 printf '%s\n' "$commit" > "$target/COMMIT"
