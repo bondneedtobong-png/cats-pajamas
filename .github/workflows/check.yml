@@ -71,21 +71,3 @@ jobs:
           path: ci-evidence/
           if-no-files-found: warn
           retention-days: 7
-
-  vps-network-probe:
-    name: VPS SSH reachability (no authentication)
-    if: github.event_name == 'workflow_dispatch'
-    permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 1
-    steps:
-      - name: Read only public SSH handshake within five seconds
-        shell: bash
-        run: |
-          banner=$(timeout 5 nc -w 5 31.77.151.27 22 </dev/null 2>/dev/null) || true
-          if [[ "$banner" == SSH-2.0-* ]]; then
-            echo 'SUCCESS: VPS port 22 returned an SSH handshake; no authentication attempted.'
-          else
-            echo 'FAIL: VPS port 22 did not return an SSH handshake within five seconds.'
-            exit 1
-          fi

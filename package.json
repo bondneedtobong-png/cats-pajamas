@@ -6,7 +6,7 @@
     "check": "node devtools/check.mjs",
     "dev": "vite",
     "predev": "node scripts/generate-gallery-manifest.mjs",
-    "build": "vite build && node scripts/prerender-404.mjs && node scripts/prerender-home.mjs",
+    "build": "vite build && node scripts/prerender-menu.mjs --static && node scripts/prerender-404.mjs && node scripts/prerender-home.mjs",
     "prebuild": "node scripts/generate-gallery-manifest.mjs",
     "gallery": "node scripts/generate-gallery-manifest.mjs",
     "preview": "vite preview",
