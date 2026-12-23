@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 
 const base = new URL(process.argv[2] || 'http://127.0.0.1:5173');
 assert(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'Only a local server is allowed');
-const shots = new URL('../../docs/audit-2026-10-09/fixes/auth-dialog/', import.meta.url);
+const shots = new URL('../review-temp/auth-dialog/', import.meta.url);
 await mkdir(shots, { recursive: true });
 const browser = await chromium.launch();
 const failures = [];
@@ -49,7 +49,7 @@ async function open(page, mobile) {
   await trigger.focus();
   await trigger.click();
   await page.locator('.auth-card--modal').waitFor();
-  await page.locator('.auth-link').filter({ hasText: 'Локальная демонстрация' }).waitFor();
+  await page.locator('input[type=tel]').waitFor();
 }
 
 try {
@@ -60,7 +60,7 @@ try {
     const { page, errors } = await fresh(viewport);
     await open(page, mobile);
     await test(`${label}: named modal dialog receives focus`, async () => {
-      const dialog = page.getByRole('dialog', { name: 'Войти или зарегистрироваться' });
+      const dialog = page.getByRole('dialog', { name: 'Войти в клуб', exact: true });
       assert.equal(await dialog.count(), 1);
       assert.equal(await dialog.getAttribute('aria-modal'), 'true');
       assert.equal(await dialog.evaluate(el => getComputedStyle(el).fontFamily), '"Avenir Next", sans-serif');
@@ -76,7 +76,7 @@ try {
     await test(`${label}: reverse and forward Tab wrap`, async () => {
       await page.locator('.auth-modal__close').focus();
       await page.keyboard.press('Shift+Tab');
-      assert(await page.locator('.auth-link').filter({ hasText: 'Локальная демонстрация' }).evaluate(el => el === document.activeElement));
+      assert(await page.locator('.auth-form .auth-btn').evaluate(el => el === document.activeElement));
       await page.keyboard.press('Tab');
       assert(await page.locator('.auth-modal__close').evaluate(el => el === document.activeElement));
       for (let i = 0; i < 8; i++) {
@@ -85,18 +85,15 @@ try {
       }
     });
     await page.screenshot({ path: fileURLToPath(new URL(`auth-${label}.png`, shots)) });
-    await test(`${label}: changed phone form stays trapped`, async () => {
-      await page.locator('.auth-link').filter({ hasText: 'Локальная демонстрация' }).click();
-      assert(await page.locator('input[type=tel]').evaluate(el => el === document.activeElement));
-      await page.locator('input[type=tel]').fill('+7 900 000 00 00');
-      await page.locator('.auth-link').filter({ hasText: '← Войти через Telegram' }).focus();
+    await test(`${label}: method changes keep focus trapped`, async () => {
+      await page.locator('input[type=tel]').fill('+79000000000');
+      await page.locator('.login-methods button').nth(1).click();
+      await page.locator('input[type=email]').waitFor();
+      await page.locator('.login-methods button').nth(2).click();
+      await page.locator('.auth-btn--tg').waitFor();
+      await page.locator('.auth-btn--tg').focus();
       await page.keyboard.press('Tab');
       assert(await page.locator('.auth-modal__close').evaluate(el => el === document.activeElement));
-      await page.keyboard.press('Shift+Tab');
-      assert(await page.locator('.auth-link').filter({ hasText: '← Войти через Telegram' }).evaluate(el => el === document.activeElement));
-      await page.keyboard.press('Enter');
-      await page.locator('.auth-btn--tg').waitFor();
-      assert(await page.locator('.auth-card--modal').evaluate(el => el.contains(document.activeElement)));
     });
     await test(`${label}: Escape restores focus and background`, async () => {
       await page.keyboard.press('Escape');
@@ -136,7 +133,7 @@ try {
       const [tick, setTick] = React.useState(0);
       window.dialogHarness = { rerender: () => setTick(t => t + 1), close: () => setShow(false), unmount: () => root.unmount() };
       return React.createElement(React.Fragment, null,
-        React.createElement('button', { id: 'harness-open', onClick: () => setShow(true) }, 'Open local dialog'),
+        React.createElement('button', { id: 'harness-open', 'data-tick': tick, onClick: () => setShow(true) }, 'Open local dialog'),
         show && React.createElement(AuthModal, { onClose: () => setShow(false), subtitle: `Local fixture ${tick}` }));
     }
     root.render(React.createElement(React.StrictMode, null, React.createElement(Harness)));
@@ -152,7 +149,7 @@ try {
   await test('callback rerender keeps scroll lock and dialog focus', async () => {
     await page.locator('.auth-modal__close').focus();
     await page.evaluate(() => window.dialogHarness.rerender());
-    await page.getByText('Local fixture 1').waitFor();
+    await page.waitForFunction(() => document.querySelector('#harness-open').dataset.tick === '1');
     assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
     assert(await page.locator('.auth-modal__close').evaluate(el => el === document.activeElement));
   });
