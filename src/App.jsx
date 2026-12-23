@@ -61,7 +61,7 @@ function MainSite() {
         <Team tx={tx} />
         <Events tx={tx} lang={lang} />
         <Guestbook onReady={setHasReviews} lang={lang} />
-        <Contacts tx={hasReviews?tx:{...tx,contactsLabel:tx.contactsLabel.replace(' VI ·',' V ·')}} />
+        <Contacts lang={lang} tx={hasReviews?tx:{...tx,contactsLabel:tx.contactsLabel.replace(' VI ·',' V ·')}} />
         <Footer tx={tx} />
       </main>
 

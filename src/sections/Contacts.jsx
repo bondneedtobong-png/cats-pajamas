@@ -1,4 +1,5 @@
 import { useReveal } from '../useReveal.js';
+import { barEveningDate } from '../booking/barTime.js';
 import DecoFrame from '../ui/DecoFrame.jsx';
 
 // Виджет 2ГИС для организации «The Cat's Pajamas Club» (карточка владельца,
@@ -18,7 +19,14 @@ const GIS_WIDGET_SRC = `https://widgets.2gis.com/widget?type=firmsonmap&options=
   })
 )}`;
 
-export default function Contacts({ tx }) {
+const HOLIDAY_NOTICES = [
+  { date: '2026-12-24', ru: '24 декабря — закрыто', en: 'December 24 — closed' },
+  { date: '2026-12-31', ru: '31 декабря — закрыто', en: 'December 31 — closed' },
+  { date: '2027-01-01', ru: '1 января — открываемся в 20:00', en: 'January 1 — opens at 20:00' },
+];
+
+export default function Contacts({ tx, lang = 'ru' }) {
+  const holidayNotices = HOLIDAY_NOTICES.filter(notice => notice.date >= barEveningDate());
   const r0   = useReveal(0);
   const r1   = useReveal(100);
   const rInfo = useReveal(0);
@@ -54,6 +62,10 @@ export default function Contacts({ tx }) {
               <div className="contacts__hours">
                 <div>{tx.daysWeek} — 17:00 – 02:00</div>
                 <div>{tx.daysWend} — 16:00 – 04:00</div>
+                {holidayNotices.length > 0 && <div className="contacts__holiday">
+                  <strong>{lang === 'en' ? 'Holiday hours' : 'Праздничный график'}</strong>
+                  {holidayNotices.map(notice => <div key={notice.date}>{notice[lang] ?? notice.ru}</div>)}
+                </div>}
               </div>
             </div>
             <div>

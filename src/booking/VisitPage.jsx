@@ -113,6 +113,7 @@ export default function VisitPage(){
           {error&&<p role="alert">{error}</p>}
           {step>=2&&step<=6&&<button className="visit-next" disabled={busy}>{busy?'Отправляю…':step===6?'Отправить заявку':editing?'К проверке':step===5?'Проверить заявку':'Дальше'}</button>}
           {step>0&&step<7&&<button type="button" className="visit-back" disabled={busy} onClick={()=>{if(step===6)setEditing(false);go(step-1)}}>← Назад</button>}
+          {step===7&&<p>Если нужно уточнить статус заявки, свяжитесь с сотрудниками: <a href="https://t.me/cats_pajamas_club" target="_blank" rel="noopener noreferrer">@cats_pajamas_club</a> или <a href="tel:+79084180009">+7 (908) 418-00-09</a>. Бронь действует только после подтверждения сотрудником.</p>}
           {step===7&&<Link className="visit-next" to={user?'/profile':'/'}>{user?'Мои брони':'Вернуться в клуб'}</Link>}
         </form>
       </section>

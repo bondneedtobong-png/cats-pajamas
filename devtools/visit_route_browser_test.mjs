@@ -47,6 +47,9 @@ try {
   await page.getByRole('button', { name: 'Отправить заявку' }).click();
   await page.getByRole('heading', { name: 'Заявка принята' }).waitFor();
   assert.match(await page.locator('form').textContent(), /ещё не подтверждение брони/);
+  assert.equal(await page.getByRole('link', {name:'@cats_pajamas_club'}).getAttribute('href'), 'https://t.me/cats_pajamas_club');
+  assert.equal(await page.getByRole('link', {name:'+7 (908) 418-00-09'}).getAttribute('href'), 'tel:+79084180009');
+  assert.match(await page.locator('form').textContent(), /только после подтверждения сотрудником/);
   assert.equal(requests.length, 2);
   assert.deepEqual(requests[1], requests[0], 'a retry preserves the original id and exact request');
   const { date, timeFrom, requestId, ...rest } = requests[0];
