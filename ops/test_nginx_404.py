@@ -1,7 +1,7 @@
 """Run an isolated nginx against the candidate and build; does not reload live nginx.
 Usage (Linux): python3 ops/test_nginx_404.py candidate.conf /absolute/build/dist
 """
-import pathlib, tempfile, subprocess, socket, urllib.request, urllib.error, sys, time
+import pathlib, tempfile, subprocess, socket, urllib.request, urllib.error, sys, time, re
 candidate = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8-sig')
 build = pathlib.Path(sys.argv[2]).resolve()
 assert (build / '404.html').is_file()
@@ -44,7 +44,11 @@ with tempfile.TemporaryDirectory(prefix='cats-nginx-404-') as tmp:
         status, body, headers = request('/assets/' + asset.name)
         assert status == 200 and 'javascript' in headers['Content-Type']
         assert b'seo-home' in request('/')[1]
-        assert 'Барная карта'.encode() not in request('/menu/')[1]
+        status, body, headers = request('/menu/')
+        assert status == 200 and 'text/html' in headers['Content-Type']
+        assert body == (build / 'menu/index.html').read_bytes(), 'menu must be its static prerender, not the SPA shell'
+        assert 'БАРНАЯ КАРТА'.encode() in body
+        assert not re.search(rb'<script\b[^>]*\btype\s*=\s*["\']module["\']', body, re.I), 'static menu must not boot the SPA'
         print('PASS isolated nginx: known routes, prerenders, missing routes/assets 404, game/uploads aliases, JavaScript MIME')
     finally:
         process.terminate(); process.wait(timeout=10)
