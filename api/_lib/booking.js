@@ -3,7 +3,7 @@ import { supabase } from './supabase.js';
 import { TABLES, activeSeats } from '../../src/booking/tablesConfig.js';
 import {
   timeToMin, minToTime, reservationInstant, barEveningDate, visitDate, upcomingEveningDates,
-  WORKING_HOURS, NIGHT_CUTOFF_MIN, SLOT_STEP_MIN, LAST_SLOT_BEFORE_CLOSE_MIN,
+  workingHoursForDate, NIGHT_CUTOFF_MIN, SLOT_STEP_MIN, LAST_SLOT_BEFORE_CLOSE_MIN,
 } from '../../src/booking/barTime.js';
 import { notifyStaff, notifyStaffPhoto, editStaffMessage, deleteStaffMessage } from './staffNotify.js';
 import { notifyGuestTg } from './telegramNotify.js';
@@ -50,7 +50,8 @@ function assertArrival(date, timeFrom) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
     || !Number.isFinite(dateMs) || new Date(dateMs).toISOString().slice(0, 10) !== date) throw bookingError('Выберите корректную дату');
   assertClockTime(timeFrom, 'Выберите корректное время прихода');
-  const hours = WORKING_HOURS[new Date(dateMs).getUTCDay()];
+  const hours = workingHoursForDate(date);
+  if (!hours) throw bookingError('На эту дату заявки не принимаются');
   const minutes = timeToMin(timeFrom);
   const eveningMinutes = minutes < NIGHT_CUTOFF_MIN ? minutes + 1440 : minutes;
   if (eveningMinutes < hours.openMin || eveningMinutes > hours.closeMin - LAST_SLOT_BEFORE_CLOSE_MIN
@@ -217,6 +218,7 @@ function tomorrowEveningDate() {
 /** Бросает, если владелец закрыл эту дату для брони. Сервер — последний рубеж:
  *  виджет прячет закрытые даты, но проверка обязана жить и здесь. */
 export async function assertDateBookable(date) {
+  if (!workingHoursForDate(date)) throw bookingError('На эту дату заявки не принимаются');
   const cfg = await getBookingDatesConfig();
   if (cfg.blockedDates.includes(date)) {
     throw new Error('На эту дату брони не принимаются — выберите другой день');

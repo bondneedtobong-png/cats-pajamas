@@ -28,6 +28,13 @@ export const WORKING_HOURS = {
   6: { openMin: 16 * 60, closeMin: 28 * 60 }, // сб
 };
 
+// Overrides use the Samara service date, including that evening's after-midnight slots.
+export function workingHoursForDate(date) {
+  if (date === '2026-12-24' || date === '2026-12-31') return null;
+  const normal = WORKING_HOURS[new Date(date + 'T12:00:00Z').getUTCDay()];
+  return date === '2027-01-01' ? { ...normal, openMin: 20 * 60 } : normal;
+}
+
 export function timeToMin(t) {
   const [h, m] = t.split(':').map(Number);
   return h * 60 + m;
@@ -78,8 +85,9 @@ export const PAST_SLOT_GRACE_MIN = 15;        // «к 20:00» можно выб�
  * Для текущего вечера прошедшие слоты отрезаются (с 15-минутным грейсом).
  */
 export function buildTimeSlots(eveningDate, now = new Date()) {
-  const dow = new Date(`${eveningDate}T12:00:00Z`).getUTCDay();
-  const { openMin, closeMin } = WORKING_HOURS[dow];
+  const hours = workingHoursForDate(eveningDate);
+  if (!hours) return [];
+  const { openMin, closeMin } = hours;
   const out = [];
   for (let m = openMin; m <= closeMin - LAST_SLOT_BEFORE_CLOSE_MIN; m += SLOT_STEP_MIN) {
     out.push(minToTime(m));

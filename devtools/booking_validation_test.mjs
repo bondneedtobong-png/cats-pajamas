@@ -16,7 +16,7 @@ globalThis.fetch = async (url, opts) => {
 };
 const { default: handler } = await import('../api/reservations.js');
 const { issueToken } = await import('../api/_lib/session.js');
-const { reservationInstant } = await import('../src/booking/barTime.js');
+const { reservationInstant, buildTimeSlots } = await import('../src/booking/barTime.js');
 const { TABLES, activeSeats } = await import('../src/booking/tablesConfig.js');
 const base = { source: 'phone_manual', tableId: 'T1', date: '2099-10-12', timeFrom: '20:00', guestsCount: 2, guestName: 'Guest' };
 function currentSnapshot(id) {
@@ -35,6 +35,23 @@ function reset() { hook = null; for (const t of ['reservations', 'table_occupanc
 let failures = 0;
 async function test(name, fn) { reset(); try { await fn(); console.log('PASS ' + name); } catch (e) { failures++; console.error('FAIL ' + name + ': ' + e.message); } }
 try {
+  await test('holiday service dates match server validation and picker', async () => {
+    const now = new Date('2026-12-23T12:00:00Z');
+    const realNow = Date.now;
+    Date.now = () => now.getTime();
+    try {
+      for (const date of ['2026-12-24', '2026-12-31']) {
+        assert.deepEqual(buildTimeSlots(date, now), []);
+        assert.equal((await api('POST', { ...base, date, timeFrom: '20:00' })).code, 400);
+        assert.equal((await api('POST', { ...base, date, timeFrom: '01:00' })).code, 400);
+      }
+      assert.equal(db.t('reservations').length, 0);
+      assert.equal(buildTimeSlots('2027-01-01', now)[0], '20:00');
+      assert.equal((await api('POST', { ...base, date: '2027-01-01', timeFrom: '19:30' })).code, 400);
+      assert.equal((await api('POST', { ...base, date: '2027-01-01', timeFrom: '20:00' })).code, 200);
+      assert.equal(buildTimeSlots('2027-01-08', now)[0], '16:00');
+    } finally { Date.now = realNow; }
+  });
   for (const guestsCount of [0, -1, 1.5, '2', {}, null, activeSeats(TABLES.find(t => t.id === base.tableId)) + 1]) await test('create rejects count ' + JSON.stringify(guestsCount), async () => {
     assert.equal((await api('POST', { ...base, guestsCount })).code, 400); assert.equal(db.t('reservations').length, 0);
   });
